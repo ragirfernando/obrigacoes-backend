@@ -55,6 +55,24 @@ public class Empresa {
         this.email = email;
     }
 
+    public void atualizar(String razaoSocial, String cnpj, String email) {
+        this.razaoSocial = razaoSocial;
+        this.cnpj = cnpj;
+        this.email = email;
+    }
+
+    public void ativar() {
+        this.situacao = Situacao.ATIVO;
+    }
+
+    public void inativar() {
+        this.situacao = Situacao.INATIVO;
+    }
+
+    public boolean isAtiva() {
+        return situacao == Situacao.ATIVO;
+    }
+
     public Long getId() {
         return id;
     }

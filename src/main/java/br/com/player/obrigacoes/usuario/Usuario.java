@@ -51,6 +51,23 @@ public class Usuario {
         this.email = email;
     }
 
+    public void atualizar(String nome, String email) {
+        this.nome = nome;
+        this.email = email;
+    }
+
+    public void ativar() {
+        this.situacao = Situacao.ATIVO;
+    }
+
+    public void inativar() {
+        this.situacao = Situacao.INATIVO;
+    }
+
+    public boolean isAtivo() {
+        return situacao == Situacao.ATIVO;
+    }
+
     public Long getId() {
         return id;
     }
