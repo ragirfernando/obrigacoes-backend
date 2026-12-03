@@ -61,6 +61,8 @@ class EmpresaControllerTest {
 
         mockMvc.perform(post("/api/empresas").contentType(MediaType.APPLICATION_JSON).content(invalido))
                 .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").value("Requisição inválida"))
+                .andExpect(jsonPath("$.timestamp").isNotEmpty())
                 .andExpect(jsonPath("$.erros.razaoSocial").exists())
                 .andExpect(jsonPath("$.erros.cnpj").exists())
                 .andExpect(jsonPath("$.erros.email").exists());
@@ -111,7 +113,10 @@ class EmpresaControllerTest {
 
         mockMvc.perform(get("/api/empresas/99"))
                 .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.status").value(404));
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.title").value("Recurso não encontrado"))
+                .andExpect(jsonPath("$.instance").value("/api/empresas/99"))
+                .andExpect(jsonPath("$.timestamp").isNotEmpty());
     }
 
     @Test

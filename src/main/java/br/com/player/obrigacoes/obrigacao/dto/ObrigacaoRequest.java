@@ -2,6 +2,7 @@ package br.com.player.obrigacoes.obrigacao.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
 
@@ -17,8 +18,10 @@ public record ObrigacaoRequest(
         LocalDate dataVencimento,
 
         @NotNull(message = "A empresa é obrigatória")
+        @Positive(message = "O id da empresa deve ser um número positivo")
         Long empresaId,
 
         @NotNull(message = "O responsável é obrigatório")
+        @Positive(message = "O id do responsável deve ser um número positivo")
         Long responsavelId) {
 }

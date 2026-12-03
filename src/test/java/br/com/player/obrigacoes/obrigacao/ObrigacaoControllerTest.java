@@ -93,7 +93,9 @@ class ObrigacaoControllerTest {
         mockMvc.perform(post("/api/obrigacoes").contentType(MediaType.APPLICATION_JSON).content(JSON_VALIDO))
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.title").value("Regra de negócio violada"))
-                .andExpect(jsonPath("$.detail").value("Empresa inativa não pode ser vinculada a uma obrigação."));
+                .andExpect(jsonPath("$.detail").value("Empresa inativa não pode ser vinculada a uma obrigação."))
+                .andExpect(jsonPath("$.instance").value("/api/obrigacoes"))
+                .andExpect(jsonPath("$.timestamp").isNotEmpty());
     }
 
     @Test
