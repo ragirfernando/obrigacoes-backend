@@ -1,0 +1,215 @@
+package br.com.player.obrigacoes.obrigacao;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import br.com.player.obrigacoes.empresa.Empresa;
+import br.com.player.obrigacoes.empresa.EmpresaService;
+import br.com.player.obrigacoes.obrigacao.dto.ObrigacaoRequest;
+import br.com.player.obrigacoes.shared.exception.RecursoNaoEncontradoException;
+import br.com.player.obrigacoes.shared.exception.RegraNegocioException;
+import br.com.player.obrigacoes.usuario.Usuario;
+import br.com.player.obrigacoes.usuario.UsuarioService;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
+
+@ExtendWith(MockitoExtension.class)
+class ObrigacaoServiceTest {
+
+    private static final LocalDate VENCIMENTO = LocalDate.of(2026, 12, 31);
+
+    @Mock
+    private ObrigacaoRepository repository;
+
+    @Mock
+    private EmpresaService empresaService;
+
+    @Mock
+    private UsuarioService usuarioService;
+
+    @InjectMocks
+    private ObrigacaoService service;
+
+    private Empresa empresa;
+    private Usuario responsavel;
+
+    @BeforeEach
+    void preparar() {
+        empresa = new Empresa("Padaria Ltda", "11222333000181", null);
+        ReflectionTestUtils.setField(empresa, "id", 1L);
+        responsavel = new Usuario("Maria Souza", "maria@escritorio.com");
+        ReflectionTestUtils.setField(responsavel, "id", 2L);
+    }
+
+    private ObrigacaoRequest request() {
+        return new ObrigacaoRequest("  Entregar DCTF  ", "Declaração mensal", VENCIMENTO, 1L, 2L);
+    }
+
+    private Obrigacao obrigacaoExistente() {
+        return new Obrigacao("Entregar DCTF", "Declaração mensal", VENCIMENTO, empresa, responsavel);
+    }
+
+    @Test
+    void cadastrarCriaObrigacaoPendenteVinculadaAEmpresaEResponsavel() {
+        when(empresaService.buscarPorId(1L)).thenReturn(empresa);
+        when(usuarioService.buscarPorId(2L)).thenReturn(responsavel);
+        when(repository.save(any(Obrigacao.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Obrigacao salva = service.cadastrar(request());
+
+        assertThat(salva.getTitulo()).isEqualTo("Entregar DCTF");
+        assertThat(salva.getStatus()).isEqualTo(StatusObrigacao.PENDENTE);
+        assertThat(salva.getEmpresa()).isSameAs(empresa);
+        assertThat(salva.getResponsavel()).isSameAs(responsavel);
+    }
+
+    @Test
+    void cadastrarComEmpresaInexistenteLancaNaoEncontrado() {
+        when(empresaService.buscarPorId(1L)).thenThrow(new RecursoNaoEncontradoException("Empresa", 1L));
+
+        assertThatThrownBy(() -> service.cadastrar(request()))
+                .isInstanceOf(RecursoNaoEncontradoException.class);
+
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void cadastrarComResponsavelInexistenteLancaNaoEncontrado() {
+        when(empresaService.buscarPorId(1L)).thenReturn(empresa);
+        when(usuarioService.buscarPorId(2L)).thenThrow(new RecursoNaoEncontradoException("Usuário", 2L));
+
+        assertThatThrownBy(() -> service.cadastrar(request()))
+                .isInstanceOf(RecursoNaoEncontradoException.class);
+
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void cadastrarComEmpresaInativaLancaRegraDeNegocioESemPersistir() {
+        empresa.inativar();
+        when(empresaService.buscarPorId(1L)).thenReturn(empresa);
+        when(usuarioService.buscarPorId(2L)).thenReturn(responsavel);
+
+        assertThatThrownBy(() -> service.cadastrar(request()))
+                .isInstanceOf(RegraNegocioException.class)
+                .hasMessageContaining("Empresa inativa");
+
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void cadastrarComResponsavelInativoLancaRegraDeNegocioESemPersistir() {
+        responsavel.inativar();
+        when(empresaService.buscarPorId(1L)).thenReturn(empresa);
+        when(usuarioService.buscarPorId(2L)).thenReturn(responsavel);
+
+        assertThatThrownBy(() -> service.cadastrar(request()))
+                .isInstanceOf(RegraNegocioException.class)
+                .hasMessageContaining("Usuário inativo");
+
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void listarSemFiltroRetornaTodas() {
+        when(repository.findAllByOrderByIdAsc()).thenReturn(List.of(obrigacaoExistente()));
+
+        assertThat(service.listar(null)).hasSize(1);
+    }
+
+    @Test
+    void listarComFiltroUsaOStatusInformado() {
+        Obrigacao obrigacao = obrigacaoExistente();
+        when(repository.findAllByStatusOrderByIdAsc(StatusObrigacao.PENDENTE)).thenReturn(List.of(obrigacao));
+
+        assertThat(service.listar(StatusObrigacao.PENDENTE)).containsExactly(obrigacao);
+    }
+
+    @Test
+    void buscarPorIdInexistenteLancaNaoEncontrado() {
+        when(repository.findById(99L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.buscarPorId(99L))
+                .isInstanceOf(RecursoNaoEncontradoException.class)
+                .hasMessageContaining("99");
+    }
+
+    @Test
+    void atualizarAlteraOsDados() {
+        Obrigacao obrigacao = obrigacaoExistente();
+        when(repository.findById(5L)).thenReturn(Optional.of(obrigacao));
+        when(empresaService.buscarPorId(1L)).thenReturn(empresa);
+        when(usuarioService.buscarPorId(2L)).thenReturn(responsavel);
+
+        Obrigacao atualizada = service.atualizar(5L,
+                new ObrigacaoRequest("  Novo título ", null, VENCIMENTO.plusDays(5), 1L, 2L));
+
+        assertThat(atualizada.getTitulo()).isEqualTo("Novo título");
+        assertThat(atualizada.getDataVencimento()).isEqualTo(VENCIMENTO.plusDays(5));
+    }
+
+    @Test
+    void atualizarParaResponsavelInativoLancaRegraDeNegocio() {
+        Obrigacao obrigacao = obrigacaoExistente();
+        Usuario inativo = new Usuario("João Lima", "joao@escritorio.com");
+        ReflectionTestUtils.setField(inativo, "id", 3L);
+        inativo.inativar();
+        when(repository.findById(5L)).thenReturn(Optional.of(obrigacao));
+        when(empresaService.buscarPorId(1L)).thenReturn(empresa);
+        when(usuarioService.buscarPorId(3L)).thenReturn(inativo);
+
+        assertThatThrownBy(() -> service.atualizar(5L,
+                new ObrigacaoRequest("Entregar DCTF", null, VENCIMENTO, 1L, 3L)))
+                .isInstanceOf(RegraNegocioException.class)
+                .hasMessageContaining("Usuário inativo");
+        assertThat(obrigacao.getResponsavel()).isSameAs(responsavel);
+    }
+
+    @Test
+    void atualizarObrigacaoInexistenteLancaNaoEncontrado() {
+        when(repository.findById(7L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.atualizar(7L, request()))
+                .isInstanceOf(RecursoNaoEncontradoException.class);
+    }
+
+    @Test
+    void alterarStatusAvancaOFluxo() {
+        Obrigacao obrigacao = obrigacaoExistente();
+        when(repository.findById(5L)).thenReturn(Optional.of(obrigacao));
+
+        Obrigacao resultado = service.alterarStatus(5L, StatusObrigacao.EM_ANDAMENTO);
+
+        assertThat(resultado.getStatus()).isEqualTo(StatusObrigacao.EM_ANDAMENTO);
+    }
+
+    @Test
+    void alterarStatusComTransicaoInvalidaLancaErroDeNegocio() {
+        Obrigacao obrigacao = obrigacaoExistente();
+        when(repository.findById(5L)).thenReturn(Optional.of(obrigacao));
+
+        assertThatThrownBy(() -> service.alterarStatus(5L, StatusObrigacao.CONCLUIDA))
+                .isInstanceOf(TransicaoStatusInvalidaException.class);
+        assertThat(obrigacao.getStatus()).isEqualTo(StatusObrigacao.PENDENTE);
+    }
+
+    @Test
+    void alterarStatusDeObrigacaoInexistenteLancaNaoEncontrado() {
+        when(repository.findById(8L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.alterarStatus(8L, StatusObrigacao.EM_ANDAMENTO))
+                .isInstanceOf(RecursoNaoEncontradoException.class);
+    }
+}
