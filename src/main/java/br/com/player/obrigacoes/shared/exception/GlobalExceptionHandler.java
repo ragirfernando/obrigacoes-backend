@@ -2,6 +2,9 @@ package br.com.player.obrigacoes.shared.exception;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -12,6 +15,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 /**
@@ -20,6 +24,15 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
+
+    private static final Logger LOG = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    private final String tamanhoMaximoArquivo;
+
+    public GlobalExceptionHandler(
+            @Value("${spring.servlet.multipart.max-file-size:10MB}") String tamanhoMaximoArquivo) {
+        this.tamanhoMaximoArquivo = tamanhoMaximoArquivo;
+    }
 
     @ExceptionHandler(RecursoNaoEncontradoException.class)
     ProblemDetail tratarNaoEncontrado(RecursoNaoEncontradoException ex) {
@@ -39,6 +52,18 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return problema;
     }
 
+    @ExceptionHandler(ArquivoInvalidoException.class)
+    ProblemDetail tratarArquivoInvalido(ArquivoInvalidoException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    @ExceptionHandler(ArmazenamentoException.class)
+    ProblemDetail tratarArmazenamento(ArmazenamentoException ex) {
+        LOG.error("Falha no armazenamento de arquivos", ex);
+        return ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR,
+                "Não foi possível processar o arquivo. Tente novamente mais tarde.");
+    }
+
     @ExceptionHandler(DataIntegrityViolationException.class)
     ProblemDetail tratarIntegridade(DataIntegrityViolationException ex) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
@@ -55,5 +80,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 "Dados inválidos na requisição.");
         problema.setProperty("erros", erros);
         return handleExceptionInternal(ex, problema, headers, status, request);
+    }
+
+    @Override
+    protected ResponseEntity<Object> handleMaxUploadSizeExceededException(MaxUploadSizeExceededException ex,
+            HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        ProblemDetail problema = ProblemDetail.forStatusAndDetail(HttpStatus.CONTENT_TOO_LARGE,
+                "O arquivo excede o tamanho máximo permitido de " + tamanhoMaximoArquivo + ".");
+        return handleExceptionInternal(ex, problema, headers, HttpStatus.CONTENT_TOO_LARGE, request);
     }
 }

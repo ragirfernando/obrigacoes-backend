@@ -32,6 +32,8 @@ services:
       DB_USERNAME: ${MYSQL_USER:-obrigacoes}
       DB_PASSWORD: ${MYSQL_PASSWORD:-obrigacoes}
       UPLOAD_DIR: /app/uploads
+      MAX_FILE_SIZE: ${MAX_FILE_SIZE:-10MB}
+      MAX_REQUEST_SIZE: ${MAX_REQUEST_SIZE:-20MB}
     ports:
       - "${API_PORT:-8080}:8080"
     volumes:
