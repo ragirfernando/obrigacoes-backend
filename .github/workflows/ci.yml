@@ -44,5 +44,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Validate Docker image build
-        run: docker build -t obrigacoes-backend:ci .
+      # O checkout é uma pasta limpa: simula quem clona o repositório e sobe tudo com um comando.
+      - name: Prepare .env
+        run: cp .env.example .env
+
+      - name: Start services (docker compose up --build)
+        run: docker compose up -d --build --wait --wait-timeout 180
+
+      - name: Smoke test
+        run: |
+          curl -fsS http://localhost:8080/actuator/health
+          curl -fsS -X POST http://localhost:8080/api/empresas \
+            -H 'Content-Type: application/json' \
+            -d '{"razaoSocial":"Empresa CI","cnpj":"11222333000181"}'
+          curl -fsS http://localhost:8080/api/empresas
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Stop services
+        if: always()
+        run: docker compose down -v

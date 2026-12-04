@@ -6,15 +6,18 @@ services:
     environment:
       MYSQL_DATABASE: ${MYSQL_DATABASE:-obrigacoes}
       MYSQL_USER: ${MYSQL_USER:-obrigacoes}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-obrigacoes}
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      # Segredos sem valor padrão: precisam vir do .env (copie o .env.example). Ele não é versionado.
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Defina MYSQL_PASSWORD no .env (copie o .env.example para .env)}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Defina MYSQL_ROOT_PASSWORD no .env (copie o .env.example para .env)}
       TZ: UTC
     ports:
       - "${MYSQL_PORT:-3307}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$${MYSQL_ROOT_PASSWORD} --silent"]
+      # TCP (127.0.0.1) e não socket: durante a inicialização a imagem sobe um servidor temporário só com socket,
+      # e o ping por socket responderia "saudável" antes do MySQL realmente aceitar conexões.
+      test: ["CMD-SHELL", "MYSQL_PWD=$${MYSQL_ROOT_PASSWORD} mysqladmin ping -h 127.0.0.1 -u root --silent"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -24,21 +27,24 @@ services:
     build: .
     container_name: obrigacoes-api
     restart: unless-stopped
+    # A API só sobe com o banco pronto (healthcheck do MySQL).
     depends_on:
       mysql:
         condition: service_healthy
     environment:
       DB_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-obrigacoes}?serverTimezone=UTC
       DB_USERNAME: ${MYSQL_USER:-obrigacoes}
-      DB_PASSWORD: ${MYSQL_PASSWORD:-obrigacoes}
+      DB_PASSWORD: ${MYSQL_PASSWORD}
       UPLOAD_DIR: /app/uploads
       MAX_FILE_SIZE: ${MAX_FILE_SIZE:-10MB}
       MAX_REQUEST_SIZE: ${MAX_REQUEST_SIZE:-20MB}
+      JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=75}
     ports:
       - "${API_PORT:-8080}:8080"
     volumes:
       - uploads:/app/uploads
 
+# Volumes nomeados: os dados do banco e os anexos sobrevivem a `docker compose down` (só `down -v` apaga).
 volumes:
   mysql_data:
   uploads:
