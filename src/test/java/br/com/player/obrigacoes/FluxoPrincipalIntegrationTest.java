@@ -5,6 +5,7 @@ import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.startsWith;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -17,12 +18,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import br.com.player.obrigacoes.shared.persistence.Criterios;
 import com.jayway.jsonpath.JsonPath;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -598,17 +602,87 @@ class FluxoPrincipalIntegrationTest {
     }
 
     @Test
-    void anexosPodemSerAdicionadosAObrigacaoConcluida() throws Exception {
+    void anexoNaoPodeSerEnviadoParaObrigacaoConcluida() throws Exception {
         long obrigacaoId = criarObrigacaoNova();
         alterarStatus(obrigacaoId, "EM_ANDAMENTO").andExpect(status().isOk());
         alterarStatus(obrigacaoId, "CONCLUIDA").andExpect(status().isOk());
+        long arquivosAntes = quantidadeDeArquivosNoDisco();
 
         mockMvc.perform(multipart("/api/obrigacoes/" + obrigacaoId + "/anexos")
                         .file(new MockMultipartFile("arquivo", "recibo.txt", "text/plain", "ok".getBytes())))
-                .andExpect(status().isCreated());
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail")
+                        .value("Obrigação concluída não pode ter anexos enviados ou excluídos."));
+
+        mockMvc.perform(get("/api/obrigacoes/" + obrigacaoId + "/anexos"))
+                .andExpect(jsonPath("$.length()").value(0));
+        assertThat(quantidadeDeArquivosNoDisco()).isEqualTo(arquivosAntes);
+    }
+
+    @Test
+    void anexoExcluidoSaiDaListagemEDoDiscoENaoPodeMaisSerBaixado() throws Exception {
+        long obrigacaoId = criarObrigacaoNova();
+        long mantido = idDe(mockMvc.perform(multipart("/api/obrigacoes/" + obrigacaoId + "/anexos")
+                .file(new MockMultipartFile("arquivo", "fica.txt", "text/plain", "fica".getBytes()))));
+        long excluido = idDe(mockMvc.perform(multipart("/api/obrigacoes/" + obrigacaoId + "/anexos")
+                .file(new MockMultipartFile("arquivo", "sai.txt", "text/plain", "sai".getBytes()))));
+        long arquivosAntes = quantidadeDeArquivosNoDisco();
+
+        mockMvc.perform(delete("/api/obrigacoes/" + obrigacaoId + "/anexos/" + excluido))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/obrigacoes/" + obrigacaoId + "/anexos"))
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(mantido));
+        mockMvc.perform(get("/api/obrigacoes/" + obrigacaoId + "/anexos/" + excluido + "/download"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/obrigacoes/" + obrigacaoId + "/anexos/" + mantido + "/download"))
+                .andExpect(status().isOk())
+                .andExpect(content().bytes("fica".getBytes()));
+        assertThat(quantidadeDeArquivosNoDisco()).isEqualTo(arquivosAntes - 1);
+    }
+
+    @Test
+    void excluirAnexoInexistenteOuDeOutraObrigacaoRetorna404() throws Exception {
+        long dona = criarObrigacaoNova();
+        long outra = criarObrigacaoNova();
+        long anexoId = idDe(mockMvc.perform(multipart("/api/obrigacoes/" + dona + "/anexos")
+                .file(new MockMultipartFile("arquivo", "x.txt", "text/plain", "x".getBytes()))));
+
+        mockMvc.perform(delete("/api/obrigacoes/" + outra + "/anexos/" + anexoId))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(delete("/api/obrigacoes/" + dona + "/anexos/999999999"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/obrigacoes/" + dona + "/anexos"))
+                .andExpect(jsonPath("$.length()").value(1));
+    }
+
+    @Test
+    void anexoDeObrigacaoConcluidaNaoPodeSerExcluido() throws Exception {
+        long obrigacaoId = criarObrigacaoNova();
+        long anexoId = idDe(mockMvc.perform(multipart("/api/obrigacoes/" + obrigacaoId + "/anexos")
+                .file(new MockMultipartFile("arquivo", "recibo.txt", "text/plain", "ok".getBytes()))));
+        alterarStatus(obrigacaoId, "EM_ANDAMENTO").andExpect(status().isOk());
+        alterarStatus(obrigacaoId, "CONCLUIDA").andExpect(status().isOk());
+        long arquivosAntes = quantidadeDeArquivosNoDisco();
+
+        mockMvc.perform(delete("/api/obrigacoes/" + obrigacaoId + "/anexos/" + anexoId))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail")
+                        .value("Obrigação concluída não pode ter anexos enviados ou excluídos."));
+
+        mockMvc.perform(get("/api/obrigacoes/" + obrigacaoId + "/anexos"))
+                .andExpect(jsonPath("$.length()").value(1));
+        assertThat(quantidadeDeArquivosNoDisco()).isEqualTo(arquivosAntes);
     }
 
     // ---------- apoio ----------
+
+    private long quantidadeDeArquivosNoDisco() throws IOException {
+        try (Stream<Path> arquivos = Files.list(diretorioUploads)) {
+            return arquivos.count();
+        }
+    }
 
     private long criarObrigacaoNova() throws Exception {
         return criarObrigacao(criarEmpresa(cnpjValido()), criarUsuario(emailUnico()));

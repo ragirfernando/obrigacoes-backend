@@ -10,6 +10,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.InvalidMediaTypeException;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -55,6 +56,12 @@ public class AnexoController {
                 .contentLength(anexo.getTamanhoBytes())
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposicao.toString())
                 .body(arquivo.conteudo());
+    }
+
+    @DeleteMapping("/{anexoId}")
+    public ResponseEntity<Void> excluir(@PathVariable Long obrigacaoId, @PathVariable Long anexoId) {
+        service.excluir(obrigacaoId, anexoId);
+        return ResponseEntity.noContent().build();
     }
 
     private MediaType mediaTypeDe(String contentType) {

@@ -1,7 +1,10 @@
 package br.com.player.obrigacoes.anexo;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -14,6 +17,7 @@ import br.com.player.obrigacoes.obrigacao.Obrigacao;
 import br.com.player.obrigacoes.shared.exception.ArmazenamentoException;
 import br.com.player.obrigacoes.shared.exception.ArquivoInvalidoException;
 import br.com.player.obrigacoes.shared.exception.RecursoNaoEncontradoException;
+import br.com.player.obrigacoes.shared.exception.RegraNegocioException;
 import br.com.player.obrigacoes.usuario.Usuario;
 import java.time.LocalDate;
 import java.util.List;
@@ -177,5 +181,44 @@ class AnexoControllerTest {
 
         mockMvc.perform(get("/api/obrigacoes/5/anexos/99/download"))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void enviarParaObrigacaoConcluidaRetorna422ComMensagem() throws Exception {
+        when(service.enviar(any(Long.class), any()))
+                .thenThrow(new RegraNegocioException("Obrigação concluída não pode ter anexos enviados ou excluídos."));
+
+        mockMvc.perform(multipart("/api/obrigacoes/5/anexos").file(arquivo()))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail")
+                        .value("Obrigação concluída não pode ter anexos enviados ou excluídos."));
+    }
+
+    @Test
+    void excluirRetorna204SemCorpo() throws Exception {
+        mockMvc.perform(delete("/api/obrigacoes/5/anexos/10"))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+
+        verify(service).excluir(5L, 10L);
+    }
+
+    @Test
+    void excluirAnexoInexistenteRetorna404() throws Exception {
+        doThrow(new RecursoNaoEncontradoException("Anexo", 99L)).when(service).excluir(5L, 99L);
+
+        mockMvc.perform(delete("/api/obrigacoes/5/anexos/99"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void excluirAnexoDeObrigacaoConcluidaRetorna422ComMensagem() throws Exception {
+        doThrow(new RegraNegocioException("Obrigação concluída não pode ter anexos enviados ou excluídos."))
+                .when(service).excluir(5L, 10L);
+
+        mockMvc.perform(delete("/api/obrigacoes/5/anexos/10"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail")
+                        .value("Obrigação concluída não pode ter anexos enviados ou excluídos."));
     }
 }

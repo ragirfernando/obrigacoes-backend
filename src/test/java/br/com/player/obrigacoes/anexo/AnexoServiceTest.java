@@ -1,10 +1,12 @@
 package br.com.player.obrigacoes.anexo;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -12,8 +14,11 @@ import static org.mockito.Mockito.when;
 import br.com.player.obrigacoes.empresa.Empresa;
 import br.com.player.obrigacoes.obrigacao.Obrigacao;
 import br.com.player.obrigacoes.obrigacao.ObrigacaoService;
+import br.com.player.obrigacoes.obrigacao.StatusObrigacao;
+import br.com.player.obrigacoes.shared.exception.ArmazenamentoException;
 import br.com.player.obrigacoes.shared.exception.ArquivoInvalidoException;
 import br.com.player.obrigacoes.shared.exception.RecursoNaoEncontradoException;
+import br.com.player.obrigacoes.shared.exception.RegraNegocioException;
 import br.com.player.obrigacoes.shared.storage.ArmazenamentoArquivos;
 import br.com.player.obrigacoes.usuario.Usuario;
 import java.io.InputStream;
@@ -146,6 +151,20 @@ class AnexoServiceTest {
     }
 
     @Test
+    void enviarParaObrigacaoConcluidaLancaRegraDeNegocioSemGravarNada() {
+        obrigacao.alterarStatus(StatusObrigacao.EM_ANDAMENTO);
+        obrigacao.alterarStatus(StatusObrigacao.CONCLUIDA);
+        when(obrigacaoService.buscarPorId(5L)).thenReturn(obrigacao);
+
+        assertThatThrownBy(() -> service.enviar(5L, arquivo("recibo.pdf", "application/pdf", "x")))
+                .isInstanceOf(RegraNegocioException.class)
+                .hasMessageContaining("concluída");
+
+        verify(armazenamento, never()).salvar(any(), anyString());
+        verify(repository, never()).save(any());
+    }
+
+    @Test
     void enviarArquivoVazioLancaErroSemGravarNada() {
         when(obrigacaoService.buscarPorId(5L)).thenReturn(obrigacao);
 
@@ -236,5 +255,66 @@ class AnexoServiceTest {
                 .hasMessageContaining("10");
 
         verify(armazenamento, never()).carregar(any());
+    }
+
+    @Test
+    void excluirRemoveORegistroEOArquivo() {
+        Anexo anexo = new Anexo(obrigacao, "nota.pdf", "uuid-1.pdf", "application/pdf", 10);
+        when(repository.findByIdAndObrigacaoId(10L, 5L)).thenReturn(Optional.of(anexo));
+
+        service.excluir(5L, 10L);
+
+        verify(repository).delete(anexo);
+        verify(armazenamento).remover("uuid-1.pdf");
+    }
+
+    @Test
+    void excluirPermiteObrigacaoEmAndamento() {
+        obrigacao.alterarStatus(StatusObrigacao.EM_ANDAMENTO);
+        Anexo anexo = new Anexo(obrigacao, "nota.pdf", "uuid-1.pdf", "application/pdf", 10);
+        when(repository.findByIdAndObrigacaoId(10L, 5L)).thenReturn(Optional.of(anexo));
+
+        service.excluir(5L, 10L);
+
+        verify(repository).delete(anexo);
+    }
+
+    @Test
+    void excluirAnexoDeOutraObrigacaoLancaNaoEncontradoSemRemoverNada() {
+        when(repository.findByIdAndObrigacaoId(10L, 6L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.excluir(6L, 10L))
+                .isInstanceOf(RecursoNaoEncontradoException.class)
+                .hasMessageContaining("10");
+
+        verify(repository, never()).delete(any());
+        verify(armazenamento, never()).remover(anyString());
+    }
+
+    @Test
+    void excluirAnexoDeObrigacaoConcluidaLancaRegraDeNegocioSemRemoverNada() {
+        obrigacao.alterarStatus(StatusObrigacao.EM_ANDAMENTO);
+        obrigacao.alterarStatus(StatusObrigacao.CONCLUIDA);
+        Anexo anexo = new Anexo(obrigacao, "nota.pdf", "uuid-1.pdf", "application/pdf", 10);
+        when(repository.findByIdAndObrigacaoId(10L, 5L)).thenReturn(Optional.of(anexo));
+
+        assertThatThrownBy(() -> service.excluir(5L, 10L))
+                .isInstanceOf(RegraNegocioException.class)
+                .hasMessageContaining("concluída");
+
+        verify(repository, never()).delete(any());
+        verify(armazenamento, never()).remover(anyString());
+    }
+
+    @Test
+    void excluirNaoFalhaQuandoORegistroFoiRemovidoMasOArquivoNao() {
+        Anexo anexo = new Anexo(obrigacao, "nota.pdf", "uuid-1.pdf", "application/pdf", 10);
+        when(repository.findByIdAndObrigacaoId(10L, 5L)).thenReturn(Optional.of(anexo));
+        doThrow(new ArmazenamentoException("Falha ao remover o arquivo do armazenamento."))
+                .when(armazenamento).remover("uuid-1.pdf");
+
+        assertThatCode(() -> service.excluir(5L, 10L)).doesNotThrowAnyException();
+
+        verify(repository).delete(anexo);
     }
 }

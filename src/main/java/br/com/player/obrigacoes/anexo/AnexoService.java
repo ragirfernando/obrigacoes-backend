@@ -9,12 +9,18 @@ import br.com.player.obrigacoes.shared.storage.ArmazenamentoArquivos;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 @Service
 public class AnexoService {
+
+    private static final Logger LOG = LoggerFactory.getLogger(AnexoService.class);
 
     private static final int TAMANHO_MAXIMO_NOME = 255;
     private static final int TAMANHO_MAXIMO_CONTENT_TYPE = 150;
@@ -35,6 +41,7 @@ public class AnexoService {
     @Transactional
     public Anexo enviar(Long obrigacaoId, MultipartFile arquivo) {
         Obrigacao obrigacao = obrigacaoService.buscarPorId(obrigacaoId);
+        obrigacao.exigirAnexosEditaveis();
         if (arquivo == null || arquivo.isEmpty()) {
             throw new ArquivoInvalidoException("O arquivo enviado está vazio.");
         }
@@ -60,6 +67,41 @@ public class AnexoService {
         Anexo anexo = repository.findByIdAndObrigacaoId(anexoId, obrigacaoId)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Anexo", anexoId));
         return new ArquivoAnexo(anexo, armazenamento.carregar(anexo.getNomeArmazenado()));
+    }
+
+    /**
+     * Exclui o anexo. O arquivo só é removido do armazenamento depois que a exclusão do registro é confirmada: se a
+     * remoção do arquivo falhar, sobra um arquivo órfão (inofensivo), nunca um registro apontando para um arquivo
+     * que não existe.
+     */
+    @Transactional
+    public void excluir(Long obrigacaoId, Long anexoId) {
+        Anexo anexo = repository.findByIdAndObrigacaoId(anexoId, obrigacaoId)
+                .orElseThrow(() -> new RecursoNaoEncontradoException("Anexo", anexoId));
+        anexo.getObrigacao().exigirAnexosEditaveis();
+        repository.delete(anexo);
+        removerArquivoAposCommit(anexo.getNomeArmazenado());
+    }
+
+    private void removerArquivoAposCommit(String nomeArmazenado) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            removerArquivo(nomeArmazenado);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                removerArquivo(nomeArmazenado);
+            }
+        });
+    }
+
+    private void removerArquivo(String nomeArmazenado) {
+        try {
+            armazenamento.remover(nomeArmazenado);
+        } catch (ArmazenamentoException e) {
+            LOG.warn("Anexo excluído, mas o arquivo {} ficou no armazenamento.", nomeArmazenado, e);
+        }
     }
 
     private String gravar(MultipartFile arquivo, String nomeOriginal) {

@@ -38,6 +38,24 @@ class ObrigacaoTest {
         return obrigacao;
     }
 
+    // ---- anexos ----
+
+    @Test
+    void anexosPodemSerAlteradosEnquantoAObrigacaoNaoEstaConcluida() {
+        Obrigacao obrigacao = novaObrigacao();
+        assertThatCode(obrigacao::exigirAnexosEditaveis).doesNotThrowAnyException();
+
+        obrigacao.alterarStatus(StatusObrigacao.EM_ANDAMENTO);
+        assertThatCode(obrigacao::exigirAnexosEditaveis).doesNotThrowAnyException();
+    }
+
+    @Test
+    void anexosDeObrigacaoConcluidaNaoPodemSerAlterados() {
+        assertThatThrownBy(obrigacaoConcluida()::exigirAnexosEditaveis)
+                .isInstanceOf(RegraNegocioException.class)
+                .hasMessage("Obrigação concluída não pode ter anexos enviados ou excluídos.");
+    }
+
     // ---- criação ----
 
     @Test

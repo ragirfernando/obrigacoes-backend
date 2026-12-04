@@ -112,6 +112,13 @@ public class Obrigacao {
         this.status = destino;
     }
 
+    /** Obrigação concluída é imutável: seus anexos ficam preservados, sem novos envios nem exclusões. */
+    public void exigirAnexosEditaveis() {
+        if (status == StatusObrigacao.CONCLUIDA) {
+            throw new RegraNegocioException("Obrigação concluída não pode ter anexos enviados ou excluídos.");
+        }
+    }
+
     private static void exigirEmpresaAtiva(Empresa empresa) {
         if (!empresa.isAtiva()) {
             throw new RegraNegocioException("Empresa inativa não pode ser vinculada a uma obrigação.");
