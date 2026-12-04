@@ -10,9 +10,15 @@ on:
 permissions:
   contents: read
 
+# Um push seguido de outro na mesma branch cancela a execução anterior (a main nunca é cancelada).
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -22,6 +28,14 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+
+      # O cache: maven guarda só ~/.m2/repository; o Maven baixado pelo wrapper fica de fora e já falhou
+      # por instabilidade de rede ao ser baixado a cada execução.
+      - name: Cache Maven wrapper
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/wrapper
+          key: maven-wrapper-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
 
       - name: Build, validate (Checkstyle) and test
         run: |
@@ -41,8 +55,12 @@ jobs:
   docker-build:
     runs-on: ubuntu-latest
     needs: build-and-test
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t obrigacoes-backend:ci .
 
       # O checkout é uma pasta limpa: simula quem clona o repositório e sobe tudo com um comando.
       - name: Prepare .env

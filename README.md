@@ -1,5 +1,8 @@
 # obrigacoes-backend
 
+[![CI](https://github.com/ragirfernando/obrigacoes-backend/actions/workflows/ci.yml/badge.svg)](https://github.com/ragirfernando/obrigacoes-backend/actions/workflows/ci.yml)
+[![CD](https://github.com/ragirfernando/obrigacoes-backend/actions/workflows/cd.yml/badge.svg)](https://github.com/ragirfernando/obrigacoes-backend/actions/workflows/cd.yml)
+
 API REST para gerenciamento de obrigações de empresas clientes de um escritório de contabilidade: cadastro de
 empresas e usuários responsáveis, acompanhamento do andamento das obrigações e gestão dos documentos anexados.
 
@@ -92,6 +95,16 @@ versiona só o `.env.example`, com valores de desenvolvimento. Troque as senhas 
 | `UPLOAD_DIR` | `./uploads` (`/app/uploads` no Docker) | Diretório dos anexos |
 | `MAX_FILE_SIZE` / `MAX_REQUEST_SIZE` | `10MB` / `20MB` | Limites de upload |
 | `SERVER_PORT` | `8080` | Porta da aplicação |
+
+## CI/CD (GitHub Actions)
+
+| Workflow | Quando roda | O que faz |
+|---|---|---|
+| `ci.yml` | a cada push (exceto `main`) e a cada pull request | **build-and-test**: JDK 21, `./mvnw verify` (Checkstyle, compilação, testes com Testcontainers e relatório JaCoCo, publicado como artefato). **docker-build**: constrói a imagem e sobe a stack com `docker compose up --build --wait` a partir de uma pasta limpa, com smoke test em `/actuator/health` e `/api/empresas` |
+| `cd.yml` | a cada push na `main` | reaproveita o `ci.yml` e, se estiver verde, publica a imagem em `ghcr.io/ragirfernando/obrigacoes-backend` (tags `latest` e `sha`) |
+
+Execuções antigas da mesma branch são canceladas quando chega um push novo, e o cache do Maven (inclusive do wrapper)
+acelera os builds.
 
 ## Estrutura do projeto
 
