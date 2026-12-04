@@ -1,10 +1,11 @@
 package br.com.player.obrigacoes.usuario;
 
-import br.com.player.obrigacoes.shared.domain.Situacao;
 import br.com.player.obrigacoes.shared.exception.ConflitoException;
 import br.com.player.obrigacoes.shared.exception.RecursoNaoEncontradoException;
+import br.com.player.obrigacoes.usuario.dto.UsuarioFiltro;
 import br.com.player.obrigacoes.usuario.dto.UsuarioRequest;
-import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,11 +28,8 @@ public class UsuarioService {
     }
 
     @Transactional(readOnly = true)
-    public List<Usuario> listar(Situacao situacao) {
-        if (situacao == null) {
-            return repository.findAllByOrderByIdAsc();
-        }
-        return repository.findAllBySituacaoOrderByIdAsc(situacao);
+    public Page<Usuario> listar(UsuarioFiltro filtro, Pageable pageable) {
+        return repository.findAll(UsuarioSpecs.doFiltro(filtro), pageable);
     }
 
     @Transactional(readOnly = true)

@@ -85,6 +85,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return problema(HttpStatus.UNPROCESSABLE_CONTENT, ex.getMessage(), requisicao);
     }
 
+    @ExceptionHandler(FiltroInvalidoException.class)
+    ProblemDetail tratarFiltroInvalido(FiltroInvalidoException ex, HttpServletRequest requisicao) {
+        ProblemDetail problema = comErros("Dados inválidos na requisição.", Map.of(ex.getCampo(), ex.getMessage()));
+        padronizar(problema, requisicao);
+        return problema;
+    }
+
     @ExceptionHandler(ArquivoInvalidoException.class)
     ProblemDetail tratarArquivoInvalido(ArquivoInvalidoException ex, HttpServletRequest requisicao) {
         return problema(HttpStatus.BAD_REQUEST, ex.getMessage(), requisicao);

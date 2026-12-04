@@ -3,14 +3,18 @@ package br.com.player.obrigacoes.empresa;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import br.com.player.obrigacoes.empresa.dto.EmpresaFiltro;
 import br.com.player.obrigacoes.empresa.dto.EmpresaRequest;
 import br.com.player.obrigacoes.shared.domain.Situacao;
 import br.com.player.obrigacoes.shared.exception.ConflitoException;
+import br.com.player.obrigacoes.shared.exception.FiltroInvalidoException;
 import br.com.player.obrigacoes.shared.exception.RecursoNaoEncontradoException;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -18,6 +22,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 
 @ExtendWith(MockitoExtension.class)
 class EmpresaServiceTest {
@@ -67,27 +76,39 @@ class EmpresaServiceTest {
     }
 
     @Test
-    void listarSemFiltroRetornaTodasInclusiveInativas() {
+    @SuppressWarnings("unchecked")
+    void listarSemFiltroConsultaComSpecificationNaPaginaPedida() {
         Empresa inativa = empresaExistente();
         inativa.inativar();
-        when(repository.findAllByOrderByIdAsc()).thenReturn(List.of(empresaExistente(), inativa));
+        Pageable pageable = PageRequest.of(0, 20);
+        when(repository.findAll(any(Specification.class), eq(pageable)))
+                .thenReturn(new PageImpl<>(List.of(empresaExistente(), inativa)));
 
-        List<Empresa> resultado = service.listar(null);
+        Page<Empresa> resultado = service.listar(EmpresaFiltro.semFiltro(), pageable);
 
-        assertThat(resultado).hasSize(2);
-        assertThat(resultado).extracting(Empresa::getSituacao)
+        assertThat(resultado.getContent()).extracting(Empresa::getSituacao)
                 .containsExactly(Situacao.ATIVO, Situacao.INATIVO);
     }
 
     @Test
-    void listarComFiltroUsaASituacaoInformada() {
+    @SuppressWarnings("unchecked")
+    void listarComFiltrosRepassaAPaginaInformada() {
         Empresa inativa = empresaExistente();
         inativa.inativar();
-        when(repository.findAllBySituacaoOrderByIdAsc(Situacao.INATIVO)).thenReturn(List.of(inativa));
+        Pageable pageable = PageRequest.of(2, 5);
+        when(repository.findAll(any(Specification.class), eq(pageable))).thenReturn(new PageImpl<>(List.of(inativa)));
+        EmpresaFiltro filtro = new EmpresaFiltro("padaria", "contato", "11.222", Situacao.INATIVO,
+                LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31));
 
-        List<Empresa> resultado = service.listar(Situacao.INATIVO);
+        assertThat(service.listar(filtro, pageable).getContent()).containsExactly(inativa);
+    }
 
-        assertThat(resultado).containsExactly(inativa);
+    @Test
+    void filtroComDataInicialDepoisDaFinalLancaFiltroInvalido() {
+        assertThatThrownBy(() -> new EmpresaFiltro(null, null, null, null,
+                LocalDate.of(2026, 2, 1), LocalDate.of(2026, 1, 31)))
+                .isInstanceOf(FiltroInvalidoException.class)
+                .extracting("campo").isEqualTo("criadoEmAte");
     }
 
     @Test
@@ -143,7 +164,7 @@ class EmpresaServiceTest {
         Empresa resultado = service.inativar(1L);
 
         assertThat(resultado.getSituacao()).isEqualTo(Situacao.INATIVO);
-        verify(repository, never()).delete(any());
+        verify(repository, never()).delete(any(Empresa.class));
         verify(repository, never()).deleteById(any());
     }
 

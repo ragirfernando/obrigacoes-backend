@@ -3,13 +3,16 @@ package br.com.player.obrigacoes.obrigacao;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import br.com.player.obrigacoes.empresa.Empresa;
 import br.com.player.obrigacoes.empresa.EmpresaService;
+import br.com.player.obrigacoes.obrigacao.dto.ObrigacaoFiltro;
 import br.com.player.obrigacoes.obrigacao.dto.ObrigacaoRequest;
+import br.com.player.obrigacoes.shared.exception.FiltroInvalidoException;
 import br.com.player.obrigacoes.shared.exception.RecursoNaoEncontradoException;
 import br.com.player.obrigacoes.shared.exception.RegraNegocioException;
 import br.com.player.obrigacoes.usuario.Usuario;
@@ -23,6 +26,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
@@ -123,18 +130,43 @@ class ObrigacaoServiceTest {
     }
 
     @Test
-    void listarSemFiltroRetornaTodas() {
-        when(repository.findAllByOrderByIdAsc()).thenReturn(List.of(obrigacaoExistente()));
+    @SuppressWarnings("unchecked")
+    void listarSemFiltroConsultaComSpecificationNaPaginaPedida() {
+        Pageable pageable = PageRequest.of(0, 20);
+        when(repository.findAll(any(Specification.class), eq(pageable)))
+                .thenReturn(new PageImpl<>(List.of(obrigacaoExistente())));
 
-        assertThat(service.listar(null)).hasSize(1);
+        assertThat(service.listar(ObrigacaoFiltro.semFiltro(), pageable).getContent()).hasSize(1);
     }
 
     @Test
-    void listarComFiltroUsaOStatusInformado() {
+    @SuppressWarnings("unchecked")
+    void listarComFiltrosRepassaAPaginaInformada() {
         Obrigacao obrigacao = obrigacaoExistente();
-        when(repository.findAllByStatusOrderByIdAsc(StatusObrigacao.PENDENTE)).thenReturn(List.of(obrigacao));
+        Pageable pageable = PageRequest.of(3, 7);
+        when(repository.findAll(any(Specification.class), eq(pageable)))
+                .thenReturn(new PageImpl<>(List.of(obrigacao)));
+        ObrigacaoFiltro filtro = new ObrigacaoFiltro("dctf", "mensal", LocalDate.of(2026, 1, 1),
+                LocalDate.of(2026, 12, 31), StatusObrigacao.PENDENTE, 1L, 2L,
+                LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31));
 
-        assertThat(service.listar(StatusObrigacao.PENDENTE)).containsExactly(obrigacao);
+        assertThat(service.listar(filtro, pageable).getContent()).containsExactly(obrigacao);
+    }
+
+    @Test
+    void filtroComPeriodoDeVencimentoInvertidoLancaFiltroInvalido() {
+        assertThatThrownBy(() -> new ObrigacaoFiltro(null, null, LocalDate.of(2026, 2, 1),
+                LocalDate.of(2026, 1, 31), null, null, null, null, null))
+                .isInstanceOf(FiltroInvalidoException.class)
+                .extracting("campo").isEqualTo("dataVencimentoAte");
+    }
+
+    @Test
+    void filtroComPeriodoDeCadastroInvertidoLancaFiltroInvalido() {
+        assertThatThrownBy(() -> new ObrigacaoFiltro(null, null, null, null, null, null, null,
+                LocalDate.of(2026, 2, 1), LocalDate.of(2026, 1, 31)))
+                .isInstanceOf(FiltroInvalidoException.class)
+                .extracting("campo").isEqualTo("criadoEmAte");
     }
 
     @Test

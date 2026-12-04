@@ -1,5 +1,7 @@
 package br.com.player.obrigacoes;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.startsWith;
@@ -13,9 +15,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import br.com.player.obrigacoes.shared.persistence.Criterios;
 import com.jayway.jsonpath.JsonPath;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import org.junit.jupiter.api.Test;
@@ -90,12 +95,249 @@ class FluxoPrincipalIntegrationTest {
         long emAndamento = criarObrigacao(empresaId, usuarioId);
         alterarStatus(emAndamento, "EM_ANDAMENTO").andExpect(status().isOk());
 
-        mockMvc.perform(get("/api/obrigacoes").param("status", "PENDENTE"))
+        ultimaPagina("/api/obrigacoes", "status", "PENDENTE")
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].id").value(hasItem((int) pendente)));
-        mockMvc.perform(get("/api/obrigacoes").param("status", "EM_ANDAMENTO"))
+                .andExpect(jsonPath("$.conteudo[*].id").value(hasItem((int) pendente)));
+        ultimaPagina("/api/obrigacoes", "status", "EM_ANDAMENTO")
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].id").value(hasItem((int) emAndamento)));
+                .andExpect(jsonPath("$.conteudo[*].id").value(hasItem((int) emAndamento)));
+    }
+
+    // ---------- paginação ----------
+
+    @Test
+    void listagemPaginaOsRegistrosEmOrdemCrescenteDeId() throws Exception {
+        long primeiro = criarUsuario(emailUnico());
+        long segundo = criarUsuario(emailUnico());
+        long terceiro = criarUsuario(emailUnico());
+
+        String paginaZero = mockMvc.perform(get("/api/usuarios").param("tamanho", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.conteudo.length()").value(2))
+                .andExpect(jsonPath("$.pagina").value(0))
+                .andExpect(jsonPath("$.tamanho").value(2))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        long total = ((Number) JsonPath.read(paginaZero, "$.totalElementos")).longValue();
+        int totalPaginas = JsonPath.read(paginaZero, "$.totalPaginas");
+        List<Integer> ids = JsonPath.read(paginaZero, "$.conteudo[*].id");
+        assertThat(total).isGreaterThanOrEqualTo(3);
+        assertThat(totalPaginas).isEqualTo((int) ((total + 1) / 2));
+        assertThat(ids.get(0)).isLessThan(ids.get(1));
+
+        // Os três recém-criados têm os maiores ids, então ficam no fim da última página (ou nas duas últimas).
+        String ultima = mockMvc.perform(get("/api/usuarios").param("tamanho", "2")
+                        .param("pagina", String.valueOf(totalPaginas - 1)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        List<Integer> idsUltima = JsonPath.read(ultima, "$.conteudo[*].id");
+        assertThat(idsUltima).last().isEqualTo((int) terceiro);
+        assertThat(primeiro).isLessThan(segundo);
+        assertThat(segundo).isLessThan(terceiro);
+
+        mockMvc.perform(get("/api/usuarios").param("tamanho", "2").param("pagina", String.valueOf(totalPaginas)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.conteudo.length()").value(0));
+    }
+
+    // ---------- filtros combináveis de usuários ----------
+
+    @Test
+    void usuariosPodemSerFiltradosPorQualquerCombinacaoDeCampos() throws Exception {
+        String token = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        long ana = criarUsuario("Ana " + token + " Lima", token + "-ana@escritorio.com");
+        long bruno = criarUsuario("Bruno " + token, token + "-bruno@escritorio.com");
+        mockMvc.perform(patch("/api/usuarios/" + bruno + "/inativar")).andExpect(status().isOk());
+
+        // nome: contém, sem diferenciar maiúsculas
+        listarUsuarios("nome", token.toUpperCase())
+                .andExpect(jsonPath("$.totalElementos").value(2))
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) ana, (int) bruno)));
+        listarUsuarios("nome", "ANA " + token)
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) ana)));
+
+        // email: contém
+        listarUsuarios("email", token + "-bruno")
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) bruno)));
+
+        // situação combinada com nome
+        listarUsuarios("nome", token, "situacao", "INATIVO")
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) bruno)));
+        listarUsuarios("nome", token, "situacao", "ATIVO")
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) ana)));
+
+        // período de cadastro (datas no fuso America/Sao_Paulo, ambas inclusivas)
+        LocalDate hoje = LocalDate.now(Criterios.FUSO);
+        listarUsuarios("nome", token, "criadoEmDe", hoje.toString(), "criadoEmAte", hoje.toString())
+                .andExpect(jsonPath("$.totalElementos").value(2));
+        listarUsuarios("nome", token, "criadoEmAte", hoje.minusDays(1).toString())
+                .andExpect(jsonPath("$.totalElementos").value(0));
+        listarUsuarios("nome", token, "criadoEmDe", hoje.plusDays(1).toString())
+                .andExpect(jsonPath("$.totalElementos").value(0));
+
+        // todos os filtros juntos
+        listarUsuarios("nome", "bruno", "email", token, "situacao", "INATIVO",
+                "criadoEmDe", hoje.toString(), "criadoEmAte", hoje.toString())
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) bruno)));
+
+        // "_" digitado é literal, não curinga do LIKE
+        listarUsuarios("nome", token.substring(0, 4) + "_" + token.substring(5))
+                .andExpect(jsonPath("$.totalElementos").value(0));
+    }
+
+    @Test
+    void filtroDeUsuariosComPeriodoInvertidoRetorna400() throws Exception {
+        listarUsuarios("criadoEmDe", "2026-02-01", "criadoEmAte", "2026-01-31")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erros.criadoEmAte").exists());
+    }
+
+    // ---------- filtros combináveis de empresas ----------
+
+    @Test
+    void empresasPodemSerFiltradasPorQualquerCombinacaoDeCampos() throws Exception {
+        String token = tokenUnico();
+        String cnpjPadaria = cnpjValido();
+        long padaria = criarEmpresa("Padaria " + token + " Ltda", cnpjPadaria, token + "-padaria@contabil.com");
+        long mercado = criarEmpresa("Mercado " + token, cnpjValido(), token + "-mercado@contabil.com");
+        mockMvc.perform(patch("/api/empresas/" + mercado + "/inativar")).andExpect(status().isOk());
+
+        // razão social: contém, sem diferenciar maiúsculas
+        listar("/api/empresas", "razaoSocial", token.toUpperCase())
+                .andExpect(jsonPath("$.totalElementos").value(2))
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) padaria, (int) mercado)));
+        listar("/api/empresas", "razaoSocial", "PADARIA " + token)
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) padaria)));
+
+        // e-mail: contém, sem diferenciar maiúsculas
+        listar("/api/empresas", "email", token.toUpperCase() + "-MERCADO")
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) mercado)));
+
+        // CNPJ: com ou sem máscara, inteiro ou parcial; sem nenhum dígito o filtro é ignorado
+        listar("/api/empresas", "razaoSocial", token, "cnpj", mascarar(cnpjPadaria))
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) padaria)));
+        listar("/api/empresas", "razaoSocial", token, "cnpj", cnpjPadaria.substring(0, 8))
+                .andExpect(jsonPath("$.conteudo[*].id").value(hasItem((int) padaria)));
+        listar("/api/empresas", "razaoSocial", token, "cnpj", "./-")
+                .andExpect(jsonPath("$.totalElementos").value(2));
+
+        // situação combinada com razão social
+        listar("/api/empresas", "razaoSocial", token, "situacao", "INATIVO")
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) mercado)));
+        listar("/api/empresas", "razaoSocial", token, "situacao", "ATIVO")
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) padaria)));
+
+        // período de cadastro (datas no fuso America/Sao_Paulo, ambas inclusivas)
+        LocalDate hoje = LocalDate.now(Criterios.FUSO);
+        listar("/api/empresas", "razaoSocial", token, "criadoEmDe", hoje.toString(), "criadoEmAte", hoje.toString())
+                .andExpect(jsonPath("$.totalElementos").value(2));
+        listar("/api/empresas", "razaoSocial", token, "criadoEmAte", hoje.minusDays(1).toString())
+                .andExpect(jsonPath("$.totalElementos").value(0));
+        listar("/api/empresas", "razaoSocial", token, "criadoEmDe", hoje.plusDays(1).toString())
+                .andExpect(jsonPath("$.totalElementos").value(0));
+
+        // todos os filtros juntos
+        listar("/api/empresas", "razaoSocial", "mercado", "email", token, "cnpj", "0",
+                "situacao", "INATIVO", "criadoEmDe", hoje.toString(), "criadoEmAte", hoje.toString())
+                .andExpect(jsonPath("$.conteudo[*].id").value(hasItem((int) mercado)));
+
+        // "_" digitado é literal, não curinga do LIKE
+        listar("/api/empresas", "razaoSocial", token.substring(0, 4) + "_" + token.substring(5))
+                .andExpect(jsonPath("$.totalElementos").value(0));
+    }
+
+    @Test
+    void filtroDeEmpresasComPeriodoInvertidoRetorna400() throws Exception {
+        listar("/api/empresas", "criadoEmDe", "2026-02-01", "criadoEmAte", "2026-01-31")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erros.criadoEmAte").exists());
+    }
+
+    // ---------- filtros combináveis de obrigações ----------
+
+    @Test
+    void obrigacoesPodemSerFiltradasPorQualquerCombinacaoDeCampos() throws Exception {
+        String token = tokenUnico();
+        long empresa1 = criarEmpresa(cnpjValido());
+        long empresa2 = criarEmpresa(cnpjValido());
+        long usuario1 = criarUsuario(emailUnico());
+        long usuario2 = criarUsuario(emailUnico());
+        long dctf = criarObrigacao("Entregar DCTF " + token, "Declaração MENSAL " + token,
+                "2027-03-10", empresa1, usuario1);
+        long sped = criarObrigacao("Enviar SPED " + token, "Escrituração anual " + token,
+                "2027-06-20", empresa2, usuario2);
+        alterarStatus(sped, "EM_ANDAMENTO").andExpect(status().isOk());
+
+        // título e descrição: contém, sem diferenciar maiúsculas
+        listar("/api/obrigacoes", "titulo", token.toUpperCase())
+                .andExpect(jsonPath("$.totalElementos").value(2))
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) dctf, (int) sped)));
+        listar("/api/obrigacoes", "titulo", "DCTF " + token)
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) dctf)));
+        listar("/api/obrigacoes", "descricao", "mensal " + token)
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) dctf)));
+        listar("/api/obrigacoes", "titulo", token, "descricao", "ANUAL")
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) sped)));
+
+        // período de vencimento (ambas as datas inclusivas)
+        listar("/api/obrigacoes", "titulo", token, "dataVencimentoDe", "2027-04-01")
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) sped)));
+        listar("/api/obrigacoes", "titulo", token, "dataVencimentoAte", "2027-03-31")
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) dctf)));
+        listar("/api/obrigacoes", "titulo", token, "dataVencimentoDe", "2027-03-10",
+                "dataVencimentoAte", "2027-03-10")
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) dctf)));
+
+        // status, empresa e responsável
+        listar("/api/obrigacoes", "titulo", token, "status", "EM_ANDAMENTO")
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) sped)));
+        listar("/api/obrigacoes", "titulo", token, "status", "PENDENTE")
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) dctf)));
+        listar("/api/obrigacoes", "empresaId", String.valueOf(empresa1))
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) dctf)))
+                .andExpect(jsonPath("$.conteudo[0].empresa.razaoSocial").value("Padaria Ltda"))
+                .andExpect(jsonPath("$.conteudo[0].responsavel.nome").value("Maria Souza"));
+        listar("/api/obrigacoes", "responsavelId", String.valueOf(usuario2))
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) sped)));
+        listar("/api/obrigacoes", "empresaId", String.valueOf(empresa1), "responsavelId", String.valueOf(usuario2))
+                .andExpect(jsonPath("$.totalElementos").value(0));
+
+        // período de cadastro (datas no fuso America/Sao_Paulo, ambas inclusivas)
+        LocalDate hoje = LocalDate.now(Criterios.FUSO);
+        listar("/api/obrigacoes", "titulo", token, "criadoEmDe", hoje.toString(), "criadoEmAte", hoje.toString())
+                .andExpect(jsonPath("$.totalElementos").value(2));
+        listar("/api/obrigacoes", "titulo", token, "criadoEmAte", hoje.minusDays(1).toString())
+                .andExpect(jsonPath("$.totalElementos").value(0));
+        listar("/api/obrigacoes", "titulo", token, "criadoEmDe", hoje.plusDays(1).toString())
+                .andExpect(jsonPath("$.totalElementos").value(0));
+
+        // todos os filtros juntos
+        listar("/api/obrigacoes", "titulo", "sped", "descricao", "ANUAL", "dataVencimentoDe", "2027-06-20",
+                "dataVencimentoAte", "2027-06-20", "status", "EM_ANDAMENTO", "empresaId", String.valueOf(empresa2),
+                "responsavelId", String.valueOf(usuario2), "criadoEmDe", hoje.toString(),
+                "criadoEmAte", hoje.toString())
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) sped)));
+
+        // "_" digitado é literal, não curinga do LIKE
+        listar("/api/obrigacoes", "titulo", token.substring(0, 4) + "_" + token.substring(5))
+                .andExpect(jsonPath("$.totalElementos").value(0));
+    }
+
+    @Test
+    void filtroDeObrigacoesComPeriodoInvertidoRetorna400() throws Exception {
+        listar("/api/obrigacoes", "dataVencimentoDe", "2027-02-01", "dataVencimentoAte", "2027-01-31")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erros.dataVencimentoAte").exists());
+        listar("/api/obrigacoes", "criadoEmDe", "2026-02-01", "criadoEmAte", "2026-01-31")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erros.criadoEmAte").exists());
+    }
+
+    @Test
+    void listagemComTamanhoForaDoLimiteRetorna400() throws Exception {
+        mockMvc.perform(get("/api/empresas").param("tamanho", "101"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erros.tamanho").value("O tamanho da página deve estar entre 1 e 100"));
     }
 
     // ---------- regras de status garantidas pelo backend ----------
@@ -191,8 +433,8 @@ class FluxoPrincipalIntegrationTest {
                 .andExpect(status().isUnprocessableContent());
 
         mockMvc.perform(get("/api/empresas/" + empresaId)).andExpect(status().isOk());
-        mockMvc.perform(get("/api/empresas").param("situacao", "INATIVO"))
-                .andExpect(jsonPath("$[*].id").value(hasItem((int) empresaId)));
+        ultimaPagina("/api/empresas", "situacao", "INATIVO")
+                .andExpect(jsonPath("$.conteudo[*].id").value(hasItem((int) empresaId)));
     }
 
     @Test
@@ -380,16 +622,66 @@ class FluxoPrincipalIntegrationTest {
     }
 
     private long criarUsuario(String email) throws Exception {
+        return criarUsuario("Maria Souza", email);
+    }
+
+    private long criarUsuario(String nome, String email) throws Exception {
         return idDe(mockMvc.perform(post("/api/usuarios").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"nome\":\"Maria Souza\",\"email\":\"" + email + "\"}"))
+                        .content("{\"nome\":\"" + nome + "\",\"email\":\"" + email + "\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.situacao").value("ATIVO")));
+    }
+
+    /** Lista usuários com os parâmetros informados em pares (nome, valor). */
+    private ResultActions listarUsuarios(String... parametros) throws Exception {
+        return listar("/api/usuarios", parametros);
+    }
+
+    /** Faz GET na listagem com os parâmetros informados em pares (nome, valor). */
+    private ResultActions listar(String url, String... parametros) throws Exception {
+        var requisicao = get(url);
+        for (int i = 0; i < parametros.length; i += 2) {
+            requisicao.param(parametros[i], parametros[i + 1]);
+        }
+        return mockMvc.perform(requisicao);
+    }
+
+    private static String tokenUnico() {
+        return UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+    }
+
+    private long criarEmpresa(String razaoSocial, String cnpj, String email) throws Exception {
+        return idDe(mockMvc.perform(post("/api/empresas").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"razaoSocial\":\"" + razaoSocial + "\",\"cnpj\":\"" + cnpj
+                                + "\",\"email\":\"" + email + "\"}"))
+                .andExpect(status().isCreated()));
+    }
+
+    private long criarObrigacao(String titulo, String descricao, String vencimento, long empresaId, long usuarioId)
+            throws Exception {
+        return idDe(mockMvc.perform(post("/api/obrigacoes").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"titulo\":\"" + titulo + "\",\"descricao\":\"" + descricao
+                                + "\",\"dataVencimento\":\"" + vencimento + "\",\"empresaId\":" + empresaId
+                                + ",\"responsavelId\":" + usuarioId + "}"))
+                .andExpect(status().isCreated()));
     }
 
     private long criarObrigacao(long empresaId, long usuarioId) throws Exception {
         return idDe(mockMvc.perform(post("/api/obrigacoes").contentType(MediaType.APPLICATION_JSON)
                         .content(obrigacaoJson(empresaId, usuarioId)))
                 .andExpect(status().isCreated()));
+    }
+
+    /**
+     * O banco é compartilhado entre os testes e a ordem é por id crescente, então o registro recém-criado está na
+     * última página da listagem filtrada.
+     */
+    private ResultActions ultimaPagina(String url, String filtro, String valor) throws Exception {
+        String corpo = mockMvc.perform(get(url).param(filtro, valor).param("tamanho", "100"))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        int totalPaginas = JsonPath.read(corpo, "$.totalPaginas");
+        return mockMvc.perform(get(url).param(filtro, valor).param("tamanho", "100")
+                .param("pagina", String.valueOf(Math.max(totalPaginas - 1, 0))));
     }
 
     private ResultActions alterarStatus(long obrigacaoId, String status) throws Exception {

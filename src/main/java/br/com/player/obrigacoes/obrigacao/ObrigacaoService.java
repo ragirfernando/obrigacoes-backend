@@ -2,11 +2,13 @@ package br.com.player.obrigacoes.obrigacao;
 
 import br.com.player.obrigacoes.empresa.Empresa;
 import br.com.player.obrigacoes.empresa.EmpresaService;
+import br.com.player.obrigacoes.obrigacao.dto.ObrigacaoFiltro;
 import br.com.player.obrigacoes.obrigacao.dto.ObrigacaoRequest;
 import br.com.player.obrigacoes.shared.exception.RecursoNaoEncontradoException;
 import br.com.player.obrigacoes.usuario.Usuario;
 import br.com.player.obrigacoes.usuario.UsuarioService;
-import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,11 +36,8 @@ public class ObrigacaoService {
     }
 
     @Transactional(readOnly = true)
-    public List<Obrigacao> listar(StatusObrigacao status) {
-        if (status == null) {
-            return repository.findAllByOrderByIdAsc();
-        }
-        return repository.findAllByStatusOrderByIdAsc(status);
+    public Page<Obrigacao> listar(ObrigacaoFiltro filtro, Pageable pageable) {
+        return repository.findAll(ObrigacaoSpecs.doFiltro(filtro), pageable);
     }
 
     @Transactional(readOnly = true)
