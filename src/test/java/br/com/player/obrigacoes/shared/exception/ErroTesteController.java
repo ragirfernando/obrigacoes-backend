@@ -3,6 +3,7 @@ package br.com.player.obrigacoes.shared.exception;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -58,6 +59,21 @@ class ErroTesteController {
     @GetMapping("/regra")
     String regra() {
         throw new RegraNegocioException("Regra violada");
+    }
+
+    @GetMapping("/integridade")
+    String integridade() {
+        throw new DataIntegrityViolationException("Duplicate entry 'x' for key 'uk_empresa_cnpj'");
+    }
+
+    @GetMapping("/arquivo-invalido")
+    String arquivoInvalido() {
+        throw new ArquivoInvalidoException("O arquivo enviado está vazio.");
+    }
+
+    @GetMapping("/armazenamento")
+    String armazenamento() {
+        throw new ArmazenamentoException("/var/uploads/segredo: permissão negada");
     }
 
     @GetMapping("/inesperado")

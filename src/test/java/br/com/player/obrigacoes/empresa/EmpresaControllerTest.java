@@ -99,6 +99,64 @@ class EmpresaControllerTest {
     }
 
     @Test
+    void listarComSituacaoInvalidaRetorna400ListandoValoresAceitos() throws Exception {
+        mockMvc.perform(get("/api/empresas").param("situacao", "XYZ"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(
+                        org.hamcrest.Matchers.containsString("Valores aceitos: ATIVO, INATIVO")));
+    }
+
+    @Test
+    void cadastrarSemCorpoRetorna400() throws Exception {
+        mockMvc.perform(post("/api/empresas").contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").value("Requisição inválida"));
+    }
+
+    @Test
+    void cadastrarComRazaoSocialMaiorQue150CaracteresRetorna400() throws Exception {
+        String longo = "{\"razaoSocial\":\"" + "A".repeat(151) + "\",\"cnpj\":\"11222333000181\"}";
+
+        mockMvc.perform(post("/api/empresas").contentType(MediaType.APPLICATION_JSON).content(longo))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erros.razaoSocial").exists());
+    }
+
+    @Test
+    void ativarEmpresaInexistenteRetorna404() throws Exception {
+        when(service.ativar(9L)).thenThrow(new RecursoNaoEncontradoException("Empresa", 9L));
+
+        mockMvc.perform(patch("/api/empresas/9/ativar"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.instance").value("/api/empresas/9/ativar"));
+    }
+
+    @Test
+    void inativarEmpresaInexistenteRetorna404() throws Exception {
+        when(service.inativar(9L)).thenThrow(new RecursoNaoEncontradoException("Empresa", 9L));
+
+        mockMvc.perform(patch("/api/empresas/9/inativar"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void atualizarComCnpjDeOutraEmpresaRetorna409() throws Exception {
+        when(service.atualizar(eq(1L), any(EmpresaRequest.class)))
+                .thenThrow(new ConflitoException("CNPJ duplicado"));
+
+        mockMvc.perform(put("/api/empresas/1").contentType(MediaType.APPLICATION_JSON).content(JSON_VALIDO))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void metodoNaoSuportadoRetorna405() throws Exception {
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .delete("/api/empresas/1"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.title").value("Método não permitido"));
+    }
+
+    @Test
     void buscarPorIdRetorna200() throws Exception {
         when(service.buscarPorId(1L)).thenReturn(empresa(1L));
 
