@@ -31,9 +31,10 @@ As funcionalidades de domínio (empresas, usuários, obrigações e anexos) são
 
 ### Com Docker Compose (recomendado)
 
-Pré-requisito: Docker com Compose.
+Pré-requisito: Docker com Compose. Em uma pasta limpa (recém-clonada), dois comandos:
 
 ```bash
+cp .env.example .env          # segredos e portas; o .env não é versionado
 docker compose up -d --build
 ```
 
@@ -41,7 +42,16 @@ docker compose up -d --build
 - Swagger UI: http://localhost:8080/swagger-ui.html
 - Health: http://localhost:8080/actuator/health
 
-A API só inicia depois que o MySQL estiver saudável, e o Flyway aplica as migrations no startup.
+Sem o `.env`, o Compose para e avisa quais segredos faltam (`MYSQL_PASSWORD` e `MYSQL_ROOT_PASSWORD` não têm valor padrão).
+
+Como funciona:
+
+- **Imagem em dois estágios**: o estágio de build compila o JAR com Maven/JDK; o de runtime só leva o JRE e o JAR,
+  roda com usuário não-root e tem healthcheck em `/actuator/health`.
+- **Ordem de inicialização**: o MySQL tem healthcheck (`mysqladmin ping` via TCP) e a API só sobe quando ele está
+  saudável; o Flyway aplica as migrations no startup.
+- **Volumes**: `mysql_data` (dados do banco) e `uploads` (anexos). Sobrevivem a `docker compose down`.
+
 Para parar: `docker compose down` (adicione `-v` para apagar também os volumes de banco e uploads).
 
 ### Local (sem containers para a API)
@@ -66,13 +76,16 @@ em `target/site/jacoco/index.html`.
 
 ## Configuração do ambiente
 
-Copie `.env.example` para `.env` se quiser alterar algum valor (todos têm default).
+Copie `.env.example` para `.env` (obrigatório para o Docker Compose). O `.env` fica fora do Git: o repositório
+versiona só o `.env.example`, com valores de desenvolvimento. Troque as senhas em qualquer outro ambiente.
 
 | Variável | Default | Descrição |
 |---|---|---|
 | `MYSQL_DATABASE` | `obrigacoes` | Nome do banco (container MySQL) |
-| `MYSQL_USER` / `MYSQL_PASSWORD` | `obrigacoes` / `obrigacoes` | Credenciais da aplicação |
-| `MYSQL_ROOT_PASSWORD` | `root` | Senha root do container |
+| `MYSQL_USER` | `obrigacoes` | Usuário da aplicação |
+| `MYSQL_PASSWORD` | _sem padrão (obrigatória)_ | Senha da aplicação |
+| `MYSQL_ROOT_PASSWORD` | _sem padrão (obrigatória)_ | Senha root do container |
+| `JAVA_OPTS` | `-XX:MaxRAMPercentage=75` | Opções da JVM no container |
 | `MYSQL_PORT` / `API_PORT` | `3307` / `8080` | Portas expostas no host (3307 evita conflito com um MySQL local) |
 | `DB_URL` | `jdbc:mysql://localhost:3306/obrigacoes?...` | JDBC URL (execução local) |
 | `DB_USERNAME` / `DB_PASSWORD` | `obrigacoes` / `obrigacoes` | Credenciais (execução local) |

@@ -23,10 +23,13 @@ RUN apt-get update \
 COPY --from=build --chown=app:app /workspace/target/*.jar app.jar
 
 USER app
-ENV UPLOAD_DIR=/app/uploads
+ENV UPLOAD_DIR=/app/uploads \
+    JAVA_OPTS="-XX:MaxRAMPercentage=75"
+VOLUME /app/uploads
 EXPOSE 8080
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=40s --retries=5 \
     CMD curl -fsS http://localhost:8080/actuator/health || exit 1
 
-ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+# sh -c para expandir JAVA_OPTS; exec faz o java virar o PID 1 e receber o SIGTERM (desligamento limpo).
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]
