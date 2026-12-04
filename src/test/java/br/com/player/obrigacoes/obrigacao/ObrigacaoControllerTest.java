@@ -1,7 +1,10 @@
 package br.com.player.obrigacoes.obrigacao;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -12,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import br.com.player.obrigacoes.empresa.Empresa;
+import br.com.player.obrigacoes.obrigacao.dto.ObrigacaoFiltro;
 import br.com.player.obrigacoes.obrigacao.dto.ObrigacaoRequest;
 import br.com.player.obrigacoes.shared.exception.RecursoNaoEncontradoException;
 import br.com.player.obrigacoes.shared.exception.RegraNegocioException;
@@ -19,8 +23,14 @@ import br.com.player.obrigacoes.usuario.Usuario;
 import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -99,21 +109,93 @@ class ObrigacaoControllerTest {
     }
 
     @Test
-    void listarRetornaAsObrigacoes() throws Exception {
-        when(service.listar(null)).thenReturn(List.of(obrigacao(1L), obrigacao(2L)));
+    void listarRetornaPaginaComMetadadosEUsaPadroes() throws Exception {
+        when(service.listar(any(ObrigacaoFiltro.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(obrigacao(1L), obrigacao(2L)), PageRequest.of(0, 20), 2));
 
         mockMvc.perform(get("/api/obrigacoes"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(2));
+                .andExpect(jsonPath("$.conteudo.length()").value(2))
+                .andExpect(jsonPath("$.conteudo[0].empresa.razaoSocial").value("Padaria Ltda"))
+                .andExpect(jsonPath("$.pagina").value(0))
+                .andExpect(jsonPath("$.tamanho").value(20))
+                .andExpect(jsonPath("$.totalElementos").value(2))
+                .andExpect(jsonPath("$.totalPaginas").value(1));
+
+        verify(service).listar(ObrigacaoFiltro.semFiltro(),
+                PageRequest.of(0, 20, Sort.by(Sort.Direction.ASC, "id")));
     }
 
     @Test
-    void listarComFiltroDeStatusRepassaOFiltroAoService() throws Exception {
-        when(service.listar(StatusObrigacao.CONCLUIDA)).thenReturn(List.of());
+    void listarRepassaTodosOsFiltrosEAPaginaAoService() throws Exception {
+        when(service.listar(any(ObrigacaoFiltro.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(), PageRequest.of(4, 10), 0));
 
-        mockMvc.perform(get("/api/obrigacoes").param("status", "CONCLUIDA"))
+        mockMvc.perform(get("/api/obrigacoes").param("titulo", "dctf").param("descricao", "mensal")
+                        .param("dataVencimentoDe", "2026-01-01").param("dataVencimentoAte", "2026-12-31")
+                        .param("status", "CONCLUIDA").param("empresaId", "1").param("responsavelId", "2")
+                        .param("criadoEmDe", "2026-02-01").param("criadoEmAte", "2026-03-31")
+                        .param("pagina", "4").param("tamanho", "10"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(0));
+                .andExpect(jsonPath("$.conteudo.length()").value(0))
+                .andExpect(jsonPath("$.totalElementos").value(0));
+
+        verify(service).listar(new ObrigacaoFiltro("dctf", "mensal", LocalDate.of(2026, 1, 1),
+                        LocalDate.of(2026, 12, 31), StatusObrigacao.CONCLUIDA, 1L, 2L,
+                        LocalDate.of(2026, 2, 1), LocalDate.of(2026, 3, 31)),
+                PageRequest.of(4, 10, Sort.by(Sort.Direction.ASC, "id")));
+    }
+
+    @Test
+    void listarComApenasUmFiltroDeixaOsDemaisVazios() throws Exception {
+        when(service.listar(any(ObrigacaoFiltro.class), any(Pageable.class))).thenReturn(Page.empty());
+
+        mockMvc.perform(get("/api/obrigacoes").param("empresaId", "7"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.conteudo.length()").value(0));
+
+        ArgumentCaptor<ObrigacaoFiltro> captor = ArgumentCaptor.forClass(ObrigacaoFiltro.class);
+        verify(service).listar(captor.capture(), any(Pageable.class));
+        assertThat(captor.getValue())
+                .isEqualTo(new ObrigacaoFiltro(null, null, null, null, null, 7L, null, null, null));
+    }
+
+    @Test
+    void listarComPeriodoDeVencimentoInvertidoRetorna400() throws Exception {
+        mockMvc.perform(get("/api/obrigacoes")
+                        .param("dataVencimentoDe", "2026-02-01").param("dataVencimentoAte", "2026-01-31"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erros.dataVencimentoAte")
+                        .value("A data final do vencimento deve ser igual ou posterior à data inicial"));
+
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void listarComPeriodoDeCadastroInvertidoRetorna400() throws Exception {
+        mockMvc.perform(get("/api/obrigacoes").param("criadoEmDe", "2026-02-01").param("criadoEmAte", "2026-01-31"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erros.criadoEmAte").exists());
+
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void listarComIdNaoNumericoRetorna400() throws Exception {
+        mockMvc.perform(get("/api/obrigacoes").param("empresaId", "abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("'empresaId'")));
+
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void listarComPaginaNegativaRetorna400() throws Exception {
+        mockMvc.perform(get("/api/obrigacoes").param("pagina", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erros.pagina").exists());
+
+        verifyNoInteractions(service);
     }
 
     @Test

@@ -1,11 +1,17 @@
 package br.com.player.obrigacoes.obrigacao;
 
 import br.com.player.obrigacoes.obrigacao.dto.AlterarStatusRequest;
+import br.com.player.obrigacoes.obrigacao.dto.ObrigacaoFiltro;
 import br.com.player.obrigacoes.obrigacao.dto.ObrigacaoRequest;
 import br.com.player.obrigacoes.obrigacao.dto.ObrigacaoResponse;
+import br.com.player.obrigacoes.shared.web.PaginaResponse;
+import br.com.player.obrigacoes.shared.web.Paginacao;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import java.net.URI;
-import java.util.List;
+import java.time.LocalDate;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -35,8 +41,24 @@ public class ObrigacaoController {
     }
 
     @GetMapping
-    public List<ObrigacaoResponse> listar(@RequestParam(required = false) StatusObrigacao status) {
-        return service.listar(status).stream().map(ObrigacaoResponse::from).toList();
+    public PaginaResponse<ObrigacaoResponse> listar(
+            @RequestParam(required = false) String titulo,
+            @RequestParam(required = false) String descricao,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataVencimentoDe,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataVencimentoAte,
+            @RequestParam(required = false) StatusObrigacao status,
+            @RequestParam(required = false) Long empresaId,
+            @RequestParam(required = false) Long responsavelId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate criadoEmDe,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate criadoEmAte,
+            @RequestParam(defaultValue = Paginacao.PAGINA_PADRAO) @Min(value = 0, message = Paginacao.MSG_PAGINA)
+            int pagina,
+            @RequestParam(defaultValue = Paginacao.TAMANHO_PADRAO)
+            @Min(value = 1, message = Paginacao.MSG_TAMANHO)
+            @Max(value = Paginacao.TAMANHO_MAXIMO, message = Paginacao.MSG_TAMANHO) int tamanho) {
+        ObrigacaoFiltro filtro = new ObrigacaoFiltro(titulo, descricao, dataVencimentoDe, dataVencimentoAte,
+                status, empresaId, responsavelId, criadoEmDe, criadoEmAte);
+        return PaginaResponse.de(service.listar(filtro, Paginacao.de(pagina, tamanho)), ObrigacaoResponse::from);
     }
 
     @GetMapping("/{id}")

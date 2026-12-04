@@ -1,7 +1,10 @@
 package br.com.player.obrigacoes.usuario;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -14,11 +17,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import br.com.player.obrigacoes.shared.domain.Situacao;
 import br.com.player.obrigacoes.shared.exception.ConflitoException;
 import br.com.player.obrigacoes.shared.exception.RecursoNaoEncontradoException;
+import br.com.player.obrigacoes.usuario.dto.UsuarioFiltro;
 import br.com.player.obrigacoes.usuario.dto.UsuarioRequest;
+import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -115,24 +126,84 @@ class UsuarioControllerTest {
     }
 
     @Test
-    void listarRetornaTodosOsUsuarios() throws Exception {
+    void listarRetornaPaginaComMetadadosEUsaPadroes() throws Exception {
         Usuario inativo = usuario(2L);
         inativo.inativar();
-        when(service.listar(null)).thenReturn(List.of(usuario(1L), inativo));
+        when(service.listar(any(UsuarioFiltro.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(usuario(1L), inativo), PageRequest.of(0, 20), 2));
 
         mockMvc.perform(get("/api/usuarios"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(2))
-                .andExpect(jsonPath("$[1].situacao").value("INATIVO"));
+                .andExpect(jsonPath("$.conteudo.length()").value(2))
+                .andExpect(jsonPath("$.conteudo[1].situacao").value("INATIVO"))
+                .andExpect(jsonPath("$.pagina").value(0))
+                .andExpect(jsonPath("$.tamanho").value(20))
+                .andExpect(jsonPath("$.totalElementos").value(2))
+                .andExpect(jsonPath("$.totalPaginas").value(1));
+
+        verify(service).listar(UsuarioFiltro.semFiltro(), PageRequest.of(0, 20, Sort.by(Sort.Direction.ASC, "id")));
     }
 
     @Test
-    void listarComFiltroDeSituacaoRepassaOFiltroAoService() throws Exception {
-        when(service.listar(Situacao.ATIVO)).thenReturn(List.of(usuario(1L)));
+    void listarRepassaTodosOsFiltrosEAPaginaAoService() throws Exception {
+        when(service.listar(any(UsuarioFiltro.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(usuario(1L)), PageRequest.of(1, 1), 2));
 
-        mockMvc.perform(get("/api/usuarios").param("situacao", "ATIVO"))
+        mockMvc.perform(get("/api/usuarios").param("situacao", "ATIVO").param("nome", "maria")
+                        .param("email", "escritorio").param("criadoEmDe", "2026-01-01")
+                        .param("criadoEmAte", "2026-12-31").param("pagina", "1").param("tamanho", "1"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1));
+                .andExpect(jsonPath("$.conteudo.length()").value(1))
+                .andExpect(jsonPath("$.pagina").value(1))
+                .andExpect(jsonPath("$.totalPaginas").value(2));
+
+        verify(service).listar(new UsuarioFiltro(Situacao.ATIVO, "maria", "escritorio",
+                        LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31)),
+                PageRequest.of(1, 1, Sort.by(Sort.Direction.ASC, "id")));
+    }
+
+    @Test
+    void listarComApenasUmFiltroDeixaOsDemaisVazios() throws Exception {
+        when(service.listar(any(UsuarioFiltro.class), any(Pageable.class))).thenReturn(Page.empty());
+
+        mockMvc.perform(get("/api/usuarios").param("email", "maria@"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.conteudo.length()").value(0));
+
+        ArgumentCaptor<UsuarioFiltro> captor = ArgumentCaptor.forClass(UsuarioFiltro.class);
+        verify(service).listar(captor.capture(), any(Pageable.class));
+        assertThat(captor.getValue()).isEqualTo(new UsuarioFiltro(null, null, "maria@", null, null));
+    }
+
+    @Test
+    void listarComDataInicialDepoisDaFinalRetorna400() throws Exception {
+        mockMvc.perform(get("/api/usuarios").param("criadoEmDe", "2026-02-01").param("criadoEmAte", "2026-01-31"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").value("Requisição inválida"))
+                .andExpect(jsonPath("$.erros.criadoEmAte")
+                        .value("A data final do cadastro deve ser igual ou posterior à data inicial"))
+                .andExpect(jsonPath("$.instance").value("/api/usuarios"))
+                .andExpect(jsonPath("$.timestamp").isNotEmpty());
+
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void listarComDataEmFormatoInvalidoRetorna400() throws Exception {
+        mockMvc.perform(get("/api/usuarios").param("criadoEmDe", "31/01/2026"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("Valor '31/01/2026' inválido para 'criadoEmDe'."));
+
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void listarComTamanhoAcimaDoMaximoRetorna400() throws Exception {
+        mockMvc.perform(get("/api/usuarios").param("tamanho", "500"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erros.tamanho").exists());
+
+        verifyNoInteractions(service);
     }
 
     @Test

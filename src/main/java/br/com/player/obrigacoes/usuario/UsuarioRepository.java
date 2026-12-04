@@ -1,14 +1,9 @@
 package br.com.player.obrigacoes.usuario;
 
-import br.com.player.obrigacoes.shared.domain.Situacao;
-import java.util.List;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
-public interface UsuarioRepository extends JpaRepository<Usuario, Long> {
-
-    List<Usuario> findAllByOrderByIdAsc();
-
-    List<Usuario> findAllBySituacaoOrderByIdAsc(Situacao situacao);
+public interface UsuarioRepository extends JpaRepository<Usuario, Long>, JpaSpecificationExecutor<Usuario> {
 
     boolean existsByEmail(String email);
 

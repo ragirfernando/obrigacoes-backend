@@ -1,10 +1,11 @@
 package br.com.player.obrigacoes.empresa;
 
+import br.com.player.obrigacoes.empresa.dto.EmpresaFiltro;
 import br.com.player.obrigacoes.empresa.dto.EmpresaRequest;
-import br.com.player.obrigacoes.shared.domain.Situacao;
 import br.com.player.obrigacoes.shared.exception.ConflitoException;
 import br.com.player.obrigacoes.shared.exception.RecursoNaoEncontradoException;
-import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,11 +28,8 @@ public class EmpresaService {
     }
 
     @Transactional(readOnly = true)
-    public List<Empresa> listar(Situacao situacao) {
-        if (situacao == null) {
-            return repository.findAllByOrderByIdAsc();
-        }
-        return repository.findAllBySituacaoOrderByIdAsc(situacao);
+    public Page<Empresa> listar(EmpresaFiltro filtro, Pageable pageable) {
+        return repository.findAll(EmpresaSpecs.doFiltro(filtro), pageable);
     }
 
     @Transactional(readOnly = true)

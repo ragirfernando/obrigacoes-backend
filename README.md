@@ -141,13 +141,28 @@ configurações).
 - **Anexos**: arquivos em disco (volume Docker) e metadados no MySQL, atrás de uma abstração de storage para permitir
   trocar por S3/MinIO.
 - **Testes com Testcontainers**: rodam contra um MySQL real, validando também as migrations.
+- **Listagens paginadas**: `GET /api/empresas`, `/api/usuarios` e `/api/obrigacoes` aceitam `pagina` (padrão `0`) e
+  `tamanho` (padrão `20`, máximo `100`), além dos filtros `situacao`/`status`, com ordem fixa por `id` crescente.
+  Valores fora do limite retornam 400. Exemplo: `GET /api/usuarios?pagina=0&tamanho=2` →
+  `{"conteudo":[...],"pagina":0,"tamanho":2,"totalElementos":37,"totalPaginas":19}`.
+- **Filtros combináveis nas listagens** (JPA Specification): todos são opcionais, podem ser enviados juntos, só
+  alguns ou nenhum, e só entram na consulta quando informados. Campos de texto buscam por "contém", sem diferenciar
+  maiúsculas de minúsculas. Datas usam `yyyy-MM-dd`, são inclusivas e as de cadastro seguem o fuso America/Sao_Paulo.
+  Período invertido (data inicial depois da final) retorna 400.
+  - `GET /api/usuarios`: `nome`, `email`, `situacao`, `criadoEmDe`, `criadoEmAte`.
+  - `GET /api/empresas`: `razaoSocial`, `email`, `cnpj` (com ou sem máscara, inteiro ou parcial), `situacao`,
+    `criadoEmDe`, `criadoEmAte`.
+  - `GET /api/obrigacoes`: `titulo`, `descricao`, `dataVencimentoDe`, `dataVencimentoAte`, `status`, `empresaId`,
+    `responsavelId`, `criadoEmDe`, `criadoEmAte`.
+
+  Exemplo: `GET /api/obrigacoes?titulo=dctf&status=PENDENTE&empresaId=1&dataVencimentoAte=2026-12-31&pagina=0`.
 - **CI/CD**: CI valida estilo, compila, testa e confere o build da imagem; na `main`, o CD publica a imagem no GHCR.
 
 ## Melhorias futuras
 
 - Autenticação e autorização (JWT com Spring Security).
 - Armazenamento de anexos em S3/MinIO.
-- Paginação, filtros e ordenação nas listagens.
+- Ordenação configurável e filtros adicionais nas listagens.
 - Notificações de vencimento de obrigações.
 - Auditoria (quem alterou o quê e quando) e histórico de status.
 - Observabilidade (métricas e logs estruturados).
