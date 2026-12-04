@@ -65,6 +65,47 @@ class UsuarioControllerTest {
     }
 
     @Test
+    void listarComSituacaoInvalidaRetorna400ListandoValoresAceitos() throws Exception {
+        mockMvc.perform(get("/api/usuarios").param("situacao", "XYZ"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(
+                        org.hamcrest.Matchers.containsString("Valores aceitos: ATIVO, INATIVO")));
+    }
+
+    @Test
+    void cadastrarSemCorpoRetorna400() throws Exception {
+        mockMvc.perform(post("/api/usuarios").contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").value("Requisição inválida"));
+    }
+
+    @Test
+    void cadastrarSemCamposObrigatoriosRetorna400() throws Exception {
+        mockMvc.perform(post("/api/usuarios").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erros.nome").exists())
+                .andExpect(jsonPath("$.erros.email").exists());
+    }
+
+    @Test
+    void inativarUsuarioInexistenteRetorna404() throws Exception {
+        when(service.inativar(9L)).thenThrow(new RecursoNaoEncontradoException("Usuário", 9L));
+
+        mockMvc.perform(patch("/api/usuarios/9/inativar"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.instance").value("/api/usuarios/9/inativar"));
+    }
+
+    @Test
+    void atualizarComEmailDeOutroUsuarioRetorna409() throws Exception {
+        when(service.atualizar(eq(1L), any(UsuarioRequest.class)))
+                .thenThrow(new ConflitoException("E-mail duplicado"));
+
+        mockMvc.perform(put("/api/usuarios/1").contentType(MediaType.APPLICATION_JSON).content(JSON_VALIDO))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
     void cadastrarComEmailDuplicadoRetorna409() throws Exception {
         when(service.cadastrar(any(UsuarioRequest.class))).thenThrow(new ConflitoException("E-mail duplicado"));
 

@@ -148,6 +148,49 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void jsonMalFormadoTemMensagemGenerica() throws Exception {
+        padrao(mockMvc.perform(post("/teste-erros/corpo")
+                        .contentType(MediaType.APPLICATION_JSON).content("{nome: ")),
+                400, "Requisição inválida", "/teste-erros/corpo")
+                .andExpect(jsonPath("$.detail").value(
+                        "O corpo da requisição não é um JSON válido ou possui campos com tipo incorreto."));
+    }
+
+    @Test
+    void campoComTipoIncorretoNoCorpoRetorna400() throws Exception {
+        padrao(mockMvc.perform(post("/teste-erros/corpo")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nome\":[\"a\",\"b\"]}")),
+                400, "Requisição inválida", "/teste-erros/corpo")
+                .andExpect(jsonPath("$.detail").value(
+                        "O corpo da requisição não é um JSON válido ou possui campos com tipo incorreto."));
+    }
+
+    @Test
+    void violacaoDeIntegridadeRetorna409SemVazarSql() throws Exception {
+        padrao(mockMvc.perform(get("/teste-erros/integridade")),
+                409, "Conflito", "/teste-erros/integridade")
+                .andExpect(jsonPath("$.detail").value(
+                        "Violação de integridade: já existe um registro com os mesmos dados únicos."))
+                .andExpect(content().string(not(containsString("uk_empresa_cnpj"))));
+    }
+
+    @Test
+    void arquivoInvalidoRetorna400() throws Exception {
+        padrao(mockMvc.perform(get("/teste-erros/arquivo-invalido")),
+                400, "Requisição inválida", "/teste-erros/arquivo-invalido")
+                .andExpect(jsonPath("$.detail").value("O arquivo enviado está vazio."));
+    }
+
+    @Test
+    void falhaDeArmazenamentoRetorna500SemVazarCaminhos() throws Exception {
+        padrao(mockMvc.perform(get("/teste-erros/armazenamento")),
+                500, "Erro interno", "/teste-erros/armazenamento")
+                .andExpect(jsonPath("$.detail").value(
+                        "Não foi possível processar o arquivo. Tente novamente mais tarde."))
+                .andExpect(content().string(not(containsString("/var/uploads"))));
+    }
+
+    @Test
     void erroInesperadoRetorna500SemVazarDetalhesInternos() throws Exception {
         padrao(mockMvc.perform(get("/teste-erros/inesperado")),
                 500, "Erro interno", "/teste-erros/inesperado")

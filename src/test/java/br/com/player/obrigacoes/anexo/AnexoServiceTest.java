@@ -109,6 +109,43 @@ class AnexoServiceTest {
     }
 
     @Test
+    void enviarUsaNomePadraoQuandoOriginalEstaEmBrancoOuSoTemCaminho() {
+        when(obrigacaoService.buscarPorId(5L)).thenReturn(obrigacao);
+        when(armazenamento.salvar(any(InputStream.class), anyString())).thenReturn("uuid-1");
+        when(repository.save(any(Anexo.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThat(service.enviar(5L, arquivo("   ", "text/plain", "x")).getNomeOriginal())
+                .isEqualTo("arquivo");
+        assertThat(service.enviar(5L, arquivo("pasta/", "text/plain", "x")).getNomeOriginal())
+                .isEqualTo("arquivo");
+        assertThat(service.enviar(5L, arquivo(null, "text/plain", "x")).getNomeOriginal())
+                .isEqualTo("arquivo");
+    }
+
+    @Test
+    void enviarCortaNomeEContentTypeNosLimitesDasColunas() {
+        when(obrigacaoService.buscarPorId(5L)).thenReturn(obrigacao);
+        when(armazenamento.salvar(any(InputStream.class), anyString())).thenReturn("uuid-1");
+        when(repository.save(any(Anexo.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Anexo anexo = service.enviar(5L, arquivo("a".repeat(300) + ".pdf", "application/" + "x".repeat(200), "x"));
+
+        assertThat(anexo.getNomeOriginal()).hasSize(255);
+        assertThat(anexo.getContentType()).hasSize(150);
+    }
+
+    @Test
+    void enviarUsaContentTypePadraoQuandoEstaEmBranco() {
+        when(obrigacaoService.buscarPorId(5L)).thenReturn(obrigacao);
+        when(armazenamento.salvar(any(InputStream.class), anyString())).thenReturn("uuid-1");
+        when(repository.save(any(Anexo.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Anexo anexo = service.enviar(5L, arquivo("nota", " ", "x"));
+
+        assertThat(anexo.getContentType()).isEqualTo("application/octet-stream");
+    }
+
+    @Test
     void enviarArquivoVazioLancaErroSemGravarNada() {
         when(obrigacaoService.buscarPorId(5L)).thenReturn(obrigacao);
 

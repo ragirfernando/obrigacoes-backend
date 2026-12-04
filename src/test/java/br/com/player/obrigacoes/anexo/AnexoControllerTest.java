@@ -143,6 +143,35 @@ class AnexoControllerTest {
     }
 
     @Test
+    void baixarComContentTypeInvalidoCaiParaOctetStream() throws Exception {
+        Anexo comTipoQuebrado = new Anexo(anexo(10L).getObrigacao(), "dados.bin", "uuid-2.bin", "isto//nao-e-tipo", 8);
+        ReflectionTestUtils.setField(comTipoQuebrado, "id", 10L);
+        when(service.baixar(5L, 10L)).thenReturn(
+                new ArquivoAnexo(comTipoQuebrado, new ByteArrayResource("conteudo".getBytes())));
+
+        mockMvc.perform(get("/api/obrigacoes/5/anexos/10/download"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "application/octet-stream"));
+    }
+
+    @Test
+    void baixarCodificaNomeComAcentosNoContentDisposition() throws Exception {
+        when(service.baixar(5L, 10L)).thenReturn(
+                new ArquivoAnexo(anexo(10L), new ByteArrayResource("conteudo".getBytes())));
+
+        mockMvc.perform(get("/api/obrigacoes/5/anexos/10/download"))
+                .andExpect(header().string("Content-Disposition",
+                        org.hamcrest.Matchers.containsString("filename*=UTF-8''relat%C3%B3rio.pdf")));
+    }
+
+    @Test
+    void idNaoNumericoNoPathRetorna400() throws Exception {
+        mockMvc.perform(get("/api/obrigacoes/abc/anexos"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").value("Requisição inválida"));
+    }
+
+    @Test
     void baixarAnexoInexistenteRetorna404() throws Exception {
         when(service.baixar(5L, 99L)).thenThrow(new RecursoNaoEncontradoException("Anexo", 99L));
 
