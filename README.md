@@ -140,6 +140,13 @@ configurações).
 - **Erros no padrão RFC 7807** (`ProblemDetail`), habilitado no Spring MVC.
 - **Anexos**: arquivos em disco (volume Docker) e metadados no MySQL, atrás de uma abstração de storage para permitir
   trocar por S3/MinIO.
+- **Exclusão de anexos** (`DELETE /api/obrigacoes/{obrigacaoId}/anexos/{anexoId}`, responde 204): o registro é
+  removido na transação e o arquivo só depois do commit, então uma falha ao apagar o arquivo deixa no máximo um
+  arquivo órfão (registrada em log), nunca um registro apontando para um arquivo inexistente. Anexo inexistente ou de
+  outra obrigação retorna 404.
+- **Obrigação concluída é imutável também nos anexos**: tanto o envio (`POST`) quanto a exclusão (`DELETE`) retornam
+  422. A regra fica na entidade `Obrigacao` (`exigirAnexosEditaveis`) e vale antes de qualquer gravação em disco.
+  Consulta e download continuam disponíveis.
 - **Testes com Testcontainers**: rodam contra um MySQL real, validando também as migrations.
 - **Listagens paginadas**: `GET /api/empresas`, `/api/usuarios` e `/api/obrigacoes` aceitam `pagina` (padrão `0`) e
   `tamanho` (padrão `20`, máximo `100`), além dos filtros `situacao`/`status`, com ordem fixa por `id` crescente.
