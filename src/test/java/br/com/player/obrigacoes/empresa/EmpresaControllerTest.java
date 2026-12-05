@@ -19,6 +19,7 @@ import br.com.player.obrigacoes.empresa.dto.EmpresaRequest;
 import br.com.player.obrigacoes.shared.domain.Situacao;
 import br.com.player.obrigacoes.shared.exception.ConflitoException;
 import br.com.player.obrigacoes.shared.exception.RecursoNaoEncontradoException;
+import br.com.player.obrigacoes.shared.web.Paginacao;
 import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -31,7 +32,6 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -110,7 +110,7 @@ class EmpresaControllerTest {
         verify(service).listar(eq(EmpresaFiltro.semFiltro()), captor.capture());
         assertThat(captor.getValue().getPageNumber()).isZero();
         assertThat(captor.getValue().getPageSize()).isEqualTo(20);
-        assertThat(captor.getValue().getSort()).isEqualTo(Sort.by(Sort.Direction.ASC, "id"));
+        assertThat(captor.getValue().getSort()).isEqualTo(Paginacao.ORDENACAO);
     }
 
     @Test
@@ -131,7 +131,7 @@ class EmpresaControllerTest {
 
         verify(service).listar(new EmpresaFiltro("padaria", "contato", "11.222", Situacao.INATIVO,
                         LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31)),
-                PageRequest.of(2, 5, Sort.by(Sort.Direction.ASC, "id")));
+                PageRequest.of(2, 5, Paginacao.ORDENACAO));
     }
 
     @Test

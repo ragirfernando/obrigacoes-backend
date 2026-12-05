@@ -152,8 +152,9 @@ erDiagram
 ```
 
 Empresa, usuário e obrigação têm `criado_em` e `atualizado_em`. O anexo tem `criado_em`, e o histórico tem
-`alterado_em`. As migrations são `V1__criar_tabelas_iniciais.sql` e `V2__criar_historico_status.sql`. Os valores
-válidos de situação e de status também são garantidos no banco, por `CHECK`.
+`alterado_em`. As migrations são `V1__criar_tabelas_iniciais.sql`, `V2__criar_historico_status.sql` e
+`V3__indices_ordenacao_criado_em.sql` (índices da ordenação das listagens). Os valores válidos de situação e de
+status também são garantidos no banco, por `CHECK`.
 
 ## Regras de negócio
 
@@ -195,7 +196,8 @@ Todos os endpoints estão documentados no Swagger UI (`/swagger-ui.html`).
 | Anexos | `POST /api/obrigacoes/{id}/anexos` (multipart, campo `arquivo`), `GET /api/obrigacoes/{id}/anexos`, `GET /api/obrigacoes/{id}/anexos/{anexoId}/download`, `DELETE /api/obrigacoes/{id}/anexos/{anexoId}` |
 
 **Listagens paginadas.** `GET` em empresas, usuários e obrigações aceita `pagina` (padrão `0`) e `tamanho` (padrão
-`20`, máximo `100`). A ordem é fixa, por `id` crescente.
+`20`, máximo `100`). A ordem é fixa: data de criação decrescente (mais recentes primeiro), com o `id` como
+desempate.
 
 Resposta: `{"conteudo":[...],"pagina":0,"tamanho":20,"totalElementos":37,"totalPaginas":2}`.
 
@@ -404,7 +406,7 @@ acelera os builds.
 │   └── ObrigacoesBackendApplication.java
 ├── src/main/resources/
 │   ├── application.yml       # configuração por variáveis de ambiente
-│   └── db/migration/         # Flyway: V1 (tabelas iniciais) e V2 (histórico de status)
+│   └── db/migration/         # Flyway: V1 (tabelas iniciais), V2 (histórico) e V3 (índices de ordenação)
 ├── src/test/java/            # testes por pacote (domínio, service, controller) e FluxoPrincipalIntegrationTest
 ├── checkstyle.xml
 ├── Dockerfile                # build multi-stage, usuário não-root, healthcheck
@@ -429,7 +431,7 @@ acelera os builds.
 | Exclusão de anexo: registro na transação, arquivo depois do commit | Uma falha ao apagar o arquivo deixa no máximo um arquivo órfão (registrado em log), nunca um registro apontando para um arquivo inexistente |
 | Concluída imutável também nos anexos | Envio e exclusão retornam 422 (`exigirAnexosEditaveis`), antes de qualquer gravação em disco. Consulta e download continuam liberados |
 | Na edição, inativo só é bloqueado quando o vínculo muda | Uma obrigação antiga cujo responsável foi inativado ainda pode ter título ou data corrigidos, mas não pode ser atribuída a um inativo |
-| Paginação com tamanho máximo de 100 e ordem por `id` | A ordem é previsível entre páginas e não há como pedir a tabela inteira de uma vez. O front usa busca sob demanda nos campos de seleção |
+| Paginação com tamanho máximo de 100 e ordem por data de criação decrescente | O que acabou de ser cadastrado aparece no topo. O `id` desempata registros criados no mesmo instante, então a ordem é estável entre páginas. Os índices `(criado_em, id)` da V3 evitam ordenar a tabela inteira. Não há como pedir tudo de uma vez, e o front usa busca sob demanda nos campos de seleção |
 | Filtros opcionais com JPA Specification | Só entram na consulta os filtros informados, em qualquer combinação, sem um método de repositório por combinação |
 | Testes de integração com Testcontainers (MySQL real) | Validam as migrations e o SQL de verdade, sem um banco em memória com dialeto diferente |
 | CI com smoke test do `docker compose` | Garante que o passo a passo deste README funciona em uma pasta limpa, não só que o código compila |

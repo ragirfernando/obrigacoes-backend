@@ -99,10 +99,10 @@ class FluxoPrincipalIntegrationTest {
         long emAndamento = criarObrigacao(empresaId, usuarioId);
         alterarStatus(emAndamento, "EM_ANDAMENTO").andExpect(status().isOk());
 
-        ultimaPagina("/api/obrigacoes", "status", "PENDENTE")
+        primeiraPagina("/api/obrigacoes", "status", "PENDENTE")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.conteudo[*].id").value(hasItem((int) pendente)));
-        ultimaPagina("/api/obrigacoes", "status", "EM_ANDAMENTO")
+        primeiraPagina("/api/obrigacoes", "status", "EM_ANDAMENTO")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.conteudo[*].id").value(hasItem((int) emAndamento)));
     }
@@ -110,7 +110,7 @@ class FluxoPrincipalIntegrationTest {
     // ---------- paginação ----------
 
     @Test
-    void listagemPaginaOsRegistrosEmOrdemCrescenteDeId() throws Exception {
+    void listagemPaginaOsRegistrosDoMaisRecenteParaOMaisAntigo() throws Exception {
         long primeiro = criarUsuario(emailUnico());
         long segundo = criarUsuario(emailUnico());
         long terceiro = criarUsuario(emailUnico());
@@ -124,20 +124,18 @@ class FluxoPrincipalIntegrationTest {
 
         long total = ((Number) JsonPath.read(paginaZero, "$.totalElementos")).longValue();
         int totalPaginas = JsonPath.read(paginaZero, "$.totalPaginas");
-        List<Integer> ids = JsonPath.read(paginaZero, "$.conteudo[*].id");
         assertThat(total).isGreaterThanOrEqualTo(3);
         assertThat(totalPaginas).isEqualTo((int) ((total + 1) / 2));
-        assertThat(ids.get(0)).isLessThan(ids.get(1));
 
-        // Os três recém-criados têm os maiores ids, então ficam no fim da última página (ou nas duas últimas).
-        String ultima = mockMvc.perform(get("/api/usuarios").param("tamanho", "2")
-                        .param("pagina", String.valueOf(totalPaginas - 1)))
+        // Os três recém-criados são os mais recentes: o último cadastrado abre a primeira página.
+        List<Integer> ids = JsonPath.read(paginaZero, "$.conteudo[*].id");
+        assertThat(ids).containsExactly((int) terceiro, (int) segundo);
+
+        String paginaUm = mockMvc.perform(get("/api/usuarios").param("tamanho", "2").param("pagina", "1"))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
-        List<Integer> idsUltima = JsonPath.read(ultima, "$.conteudo[*].id");
-        assertThat(idsUltima).last().isEqualTo((int) terceiro);
-        assertThat(primeiro).isLessThan(segundo);
-        assertThat(segundo).isLessThan(terceiro);
+        List<Integer> idsPaginaUm = JsonPath.read(paginaUm, "$.conteudo[*].id");
+        assertThat(idsPaginaUm.get(0)).isEqualTo((int) primeiro);
 
         mockMvc.perform(get("/api/usuarios").param("tamanho", "2").param("pagina", String.valueOf(totalPaginas)))
                 .andExpect(status().isOk())
@@ -156,7 +154,7 @@ class FluxoPrincipalIntegrationTest {
         // nome: contém, sem diferenciar maiúsculas
         listarUsuarios("nome", token.toUpperCase())
                 .andExpect(jsonPath("$.totalElementos").value(2))
-                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) ana, (int) bruno)));
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) bruno, (int) ana)));
         listarUsuarios("nome", "ANA " + token)
                 .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) ana)));
 
@@ -209,7 +207,7 @@ class FluxoPrincipalIntegrationTest {
         // razão social: contém, sem diferenciar maiúsculas
         listar("/api/empresas", "razaoSocial", token.toUpperCase())
                 .andExpect(jsonPath("$.totalElementos").value(2))
-                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) padaria, (int) mercado)));
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) mercado, (int) padaria)));
         listar("/api/empresas", "razaoSocial", "PADARIA " + token)
                 .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) padaria)));
 
@@ -275,7 +273,7 @@ class FluxoPrincipalIntegrationTest {
         // título e descrição: contém, sem diferenciar maiúsculas
         listar("/api/obrigacoes", "titulo", token.toUpperCase())
                 .andExpect(jsonPath("$.totalElementos").value(2))
-                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) dctf, (int) sped)));
+                .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) sped, (int) dctf)));
         listar("/api/obrigacoes", "titulo", "DCTF " + token)
                 .andExpect(jsonPath("$.conteudo[*].id").value(contains((int) dctf)));
         listar("/api/obrigacoes", "descricao", "mensal " + token)
@@ -473,7 +471,7 @@ class FluxoPrincipalIntegrationTest {
                 .andExpect(status().isUnprocessableContent());
 
         mockMvc.perform(get("/api/empresas/" + empresaId)).andExpect(status().isOk());
-        ultimaPagina("/api/empresas", "situacao", "INATIVO")
+        primeiraPagina("/api/empresas", "situacao", "INATIVO")
                 .andExpect(jsonPath("$.conteudo[*].id").value(hasItem((int) empresaId)));
     }
 
@@ -826,15 +824,11 @@ class FluxoPrincipalIntegrationTest {
     }
 
     /**
-     * O banco é compartilhado entre os testes e a ordem é por id crescente, então o registro recém-criado está na
-     * última página da listagem filtrada.
+     * O banco é compartilhado entre os testes e a ordem é por data de criação decrescente, então o registro
+     * recém-criado está na primeira página da listagem filtrada.
      */
-    private ResultActions ultimaPagina(String url, String filtro, String valor) throws Exception {
-        String corpo = mockMvc.perform(get(url).param(filtro, valor).param("tamanho", "100"))
-                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
-        int totalPaginas = JsonPath.read(corpo, "$.totalPaginas");
-        return mockMvc.perform(get(url).param(filtro, valor).param("tamanho", "100")
-                .param("pagina", String.valueOf(Math.max(totalPaginas - 1, 0))));
+    private ResultActions primeiraPagina(String url, String filtro, String valor) throws Exception {
+        return mockMvc.perform(get(url).param(filtro, valor).param("tamanho", "100"));
     }
 
     private ResultActions alterarStatus(long obrigacaoId, String status) throws Exception {
