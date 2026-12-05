@@ -241,6 +241,30 @@ class ObrigacaoControllerTest {
     }
 
     @Test
+    void historicoRetorna200ComAsMudancasEmOrdem() throws Exception {
+        Obrigacao obrigacao = obrigacao(1L);
+        when(service.historico(1L)).thenReturn(List.of(
+                HistoricoStatus.criacao(obrigacao),
+                HistoricoStatus.transicao(obrigacao, StatusObrigacao.PENDENTE, StatusObrigacao.EM_ANDAMENTO)));
+
+        mockMvc.perform(get("/api/obrigacoes/1/historico"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].statusAnterior").doesNotExist())
+                .andExpect(jsonPath("$[0].statusNovo").value("PENDENTE"))
+                .andExpect(jsonPath("$[1].statusAnterior").value("PENDENTE"))
+                .andExpect(jsonPath("$[1].statusNovo").value("EM_ANDAMENTO"));
+    }
+
+    @Test
+    void historicoDeObrigacaoInexistenteRetorna404() throws Exception {
+        when(service.historico(99L)).thenThrow(new RecursoNaoEncontradoException("Obrigação", 99L));
+
+        mockMvc.perform(get("/api/obrigacoes/99/historico"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void alterarStatusRetorna200() throws Exception {
         Obrigacao emAndamento = obrigacao(1L);
         emAndamento.alterarStatus(StatusObrigacao.EM_ANDAMENTO);

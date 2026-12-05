@@ -1,6 +1,7 @@
 package br.com.player.obrigacoes.obrigacao;
 
 import br.com.player.obrigacoes.obrigacao.dto.AlterarStatusRequest;
+import br.com.player.obrigacoes.obrigacao.dto.HistoricoStatusResponse;
 import br.com.player.obrigacoes.obrigacao.dto.ObrigacaoFiltro;
 import br.com.player.obrigacoes.obrigacao.dto.ObrigacaoRequest;
 import br.com.player.obrigacoes.obrigacao.dto.ObrigacaoResponse;
@@ -11,6 +12,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import java.net.URI;
 import java.time.LocalDate;
+import java.util.List;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -69,6 +71,11 @@ public class ObrigacaoController {
     @PutMapping("/{id}")
     public ObrigacaoResponse atualizar(@PathVariable Long id, @Valid @RequestBody ObrigacaoRequest request) {
         return ObrigacaoResponse.from(service.atualizar(id, request));
+    }
+
+    @GetMapping("/{id}/historico")
+    public List<HistoricoStatusResponse> historico(@PathVariable Long id) {
+        return service.historico(id).stream().map(HistoricoStatusResponse::from).toList();
     }
 
     @PatchMapping("/{id}/status")

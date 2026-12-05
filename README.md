@@ -144,6 +144,14 @@ configurações).
   removido na transação e o arquivo só depois do commit, então uma falha ao apagar o arquivo deixa no máximo um
   arquivo órfão (registrada em log), nunca um registro apontando para um arquivo inexistente. Anexo inexistente ou de
   outra obrigação retorna 404.
+- **Histórico de status** (`GET /api/obrigacoes/{id}/historico`, 404 se a obrigação não existir): a tabela
+  `obrigacao_status_historico` guarda uma linha na criação (`statusAnterior` nulo) e uma a cada avanço, com data e
+  hora, em ordem cronológica. A linha é gravada na mesma transação da mudança de status, então nunca há avanço sem
+  registro, e uma transição inválida não deixa linha. É um endpoint separado para não pesar a listagem paginada.
+  O enum `StatusObrigacao` continua sendo a regra do fluxo (por isso não há tabela de cadastro de status: são três
+  valores fixos e o `CHECK` das colunas já os garante). A migration `V2` preenche o histórico das obrigações já
+  existentes: a data da criação é exata e as dos avanços são aproximadas (`atualizado_em`), pois antes disso o
+  momento de cada avanço não era guardado.
 - **Obrigação concluída é imutável também nos anexos**: tanto o envio (`POST`) quanto a exclusão (`DELETE`) retornam
   422. A regra fica na entidade `Obrigacao` (`exigirAnexosEditaveis`) e vale antes de qualquer gravação em disco.
   Consulta e download continuam disponíveis.
@@ -171,5 +179,6 @@ configurações).
 - Armazenamento de anexos em S3/MinIO.
 - Ordenação configurável e filtros adicionais nas listagens.
 - Notificações de vencimento de obrigações.
-- Auditoria (quem alterou o quê e quando) e histórico de status.
+- Auditoria completa (quem alterou o quê): o histórico de status já guarda quando, falta o autor, que depende de
+  autenticação.
 - Observabilidade (métricas e logs estruturados).

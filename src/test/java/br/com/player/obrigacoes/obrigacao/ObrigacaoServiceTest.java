@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -23,6 +24,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -39,6 +41,9 @@ class ObrigacaoServiceTest {
 
     @Mock
     private ObrigacaoRepository repository;
+
+    @Mock
+    private HistoricoStatusRepository historicoRepository;
 
     @Mock
     private EmpresaService empresaService;
@@ -80,6 +85,21 @@ class ObrigacaoServiceTest {
         assertThat(salva.getStatus()).isEqualTo(StatusObrigacao.PENDENTE);
         assertThat(salva.getEmpresa()).isSameAs(empresa);
         assertThat(salva.getResponsavel()).isSameAs(responsavel);
+    }
+
+    @Test
+    void cadastrarRegistraNoHistoricoACriacaoComoPendente() {
+        when(empresaService.buscarPorId(1L)).thenReturn(empresa);
+        when(usuarioService.buscarPorId(2L)).thenReturn(responsavel);
+        when(repository.save(any(Obrigacao.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Obrigacao salva = service.cadastrar(request());
+
+        ArgumentCaptor<HistoricoStatus> captor = ArgumentCaptor.forClass(HistoricoStatus.class);
+        verify(historicoRepository).save(captor.capture());
+        assertThat(captor.getValue().getObrigacao()).isSameAs(salva);
+        assertThat(captor.getValue().getStatusAnterior()).isNull();
+        assertThat(captor.getValue().getStatusNovo()).isEqualTo(StatusObrigacao.PENDENTE);
     }
 
     @Test
@@ -210,6 +230,23 @@ class ObrigacaoServiceTest {
     }
 
     @Test
+    void atualizarParaEmpresaInativaLancaRegraDeNegocio() {
+        Obrigacao obrigacao = obrigacaoExistente();
+        Empresa inativa = new Empresa("Outra Ltda", "45723174000110", null);
+        ReflectionTestUtils.setField(inativa, "id", 3L);
+        inativa.inativar();
+        when(repository.findById(5L)).thenReturn(Optional.of(obrigacao));
+        when(empresaService.buscarPorId(3L)).thenReturn(inativa);
+        when(usuarioService.buscarPorId(2L)).thenReturn(responsavel);
+
+        assertThatThrownBy(() -> service.atualizar(5L,
+                new ObrigacaoRequest("Entregar DCTF", null, VENCIMENTO, 3L, 2L)))
+                .isInstanceOf(RegraNegocioException.class)
+                .hasMessageContaining("Empresa inativa");
+        assertThat(obrigacao.getEmpresa()).isSameAs(empresa);
+    }
+
+    @Test
     void atualizarObrigacaoInexistenteLancaNaoEncontrado() {
         when(repository.findById(7L)).thenReturn(Optional.empty());
 
@@ -225,6 +262,62 @@ class ObrigacaoServiceTest {
         Obrigacao resultado = service.alterarStatus(5L, StatusObrigacao.EM_ANDAMENTO);
 
         assertThat(resultado.getStatus()).isEqualTo(StatusObrigacao.EM_ANDAMENTO);
+    }
+
+    @Test
+    void alterarStatusRegistraATransicaoNoHistorico() {
+        Obrigacao obrigacao = obrigacaoExistente();
+        when(repository.findById(5L)).thenReturn(Optional.of(obrigacao));
+
+        service.alterarStatus(5L, StatusObrigacao.EM_ANDAMENTO);
+
+        ArgumentCaptor<HistoricoStatus> captor = ArgumentCaptor.forClass(HistoricoStatus.class);
+        verify(historicoRepository).save(captor.capture());
+        assertThat(captor.getValue().getObrigacao()).isSameAs(obrigacao);
+        assertThat(captor.getValue().getStatusAnterior()).isEqualTo(StatusObrigacao.PENDENTE);
+        assertThat(captor.getValue().getStatusNovo()).isEqualTo(StatusObrigacao.EM_ANDAMENTO);
+    }
+
+    @Test
+    void alterarStatusRegistraUmaLinhaPorAvanco() {
+        Obrigacao obrigacao = obrigacaoExistente();
+        when(repository.findById(5L)).thenReturn(Optional.of(obrigacao));
+
+        service.alterarStatus(5L, StatusObrigacao.EM_ANDAMENTO);
+        service.alterarStatus(5L, StatusObrigacao.CONCLUIDA);
+
+        verify(historicoRepository, times(2)).save(any(HistoricoStatus.class));
+    }
+
+    @Test
+    void alterarStatusComTransicaoInvalidaNaoRegistraNoHistorico() {
+        Obrigacao obrigacao = obrigacaoExistente();
+        when(repository.findById(5L)).thenReturn(Optional.of(obrigacao));
+
+        assertThatThrownBy(() -> service.alterarStatus(5L, StatusObrigacao.CONCLUIDA))
+                .isInstanceOf(TransicaoStatusInvalidaException.class);
+
+        verify(historicoRepository, never()).save(any());
+    }
+
+    @Test
+    void historicoDevolveOsRegistrosDaObrigacao() {
+        Obrigacao obrigacao = obrigacaoExistente();
+        List<HistoricoStatus> registros = List.of(HistoricoStatus.criacao(obrigacao));
+        when(repository.findById(5L)).thenReturn(Optional.of(obrigacao));
+        when(historicoRepository.findAllByObrigacaoIdOrderByAlteradoEmAscIdAsc(5L)).thenReturn(registros);
+
+        assertThat(service.historico(5L)).isSameAs(registros);
+    }
+
+    @Test
+    void historicoDeObrigacaoInexistenteLancaNaoEncontrado() {
+        when(repository.findById(8L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.historico(8L))
+                .isInstanceOf(RecursoNaoEncontradoException.class);
+
+        verify(historicoRepository, never()).findAllByObrigacaoIdOrderByAlteradoEmAscIdAsc(any());
     }
 
     @Test
