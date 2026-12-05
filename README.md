@@ -1,40 +1,319 @@
-# obrigacoes-backend
+# Obrigações: backend (API REST)
 
 [![CI](https://github.com/ragirfernando/obrigacoes-backend/actions/workflows/ci.yml/badge.svg)](https://github.com/ragirfernando/obrigacoes-backend/actions/workflows/ci.yml)
 [![CD](https://github.com/ragirfernando/obrigacoes-backend/actions/workflows/cd.yml/badge.svg)](https://github.com/ragirfernando/obrigacoes-backend/actions/workflows/cd.yml)
 
-API REST para gerenciamento de obrigações de empresas clientes de um escritório de contabilidade: cadastro de
-empresas e usuários responsáveis, acompanhamento do andamento das obrigações e gestão dos documentos anexados.
-
-> Projeto do desafio técnico "Sistema de Gerenciamento de Obrigações".
+API REST do desafio técnico **"Sistema de Gerenciamento de Obrigações"**. Um escritório de contabilidade cadastra as
+empresas clientes e os usuários responsáveis, cria obrigações para cada empresa, acompanha o andamento
+(Pendente → Em andamento → Concluída) e guarda os documentos de cada obrigação.
 
 | Recurso | Link |
 |---|---|
-| Quadro no Trello | _a preencher (link público)_ |
-| Repositório frontend (Flutter) | _a preencher_ |
+| Quadro no Trello | https://trello.com/b/gOpszvDK/desafio-tecnico-gerenciamento-de-obrigacoes |
+| Repositório frontend (Flutter) | https://github.com/ragirfernando/obrigacoes-frontend |
+| Documentação interativa da API (com a aplicação rodando) | http://localhost:8080/swagger-ui.html |
 
-## Status
+## Sumário
 
-Setup inicial concluído: projeto Spring Boot, Docker/Compose, Flyway, CI/CD e qualidade de código configurados.
-As funcionalidades de domínio (empresas, usuários, obrigações e anexos) são implementadas nas próximas etapas, conforme o quadro do Trello.
+- [Início rápido](#início-rápido)
+- [Requisitos do desafio e onde foram atendidos](#requisitos-do-desafio-e-onde-foram-atendidos)
+- [Arquitetura](#arquitetura)
+- [Modelo de dados](#modelo-de-dados)
+- [Regras de negócio](#regras-de-negócio)
+- [API](#api)
+- [Tratamento de erros](#tratamento-de-erros)
+- [Testes](#testes)
+- [Tecnologias utilizadas](#tecnologias-utilizadas)
+- [Instruções de execução](#instruções-de-execução)
+- [Configuração do ambiente](#configuração-do-ambiente)
+- [CI/CD](#cicd-github-actions)
+- [Estrutura do projeto](#estrutura-do-projeto)
+- [Decisões arquiteturais](#decisões-arquiteturais)
+- [Melhorias futuras](#melhorias-futuras)
+
+## Início rápido
+
+Pré-requisito: Docker com Compose.
+
+```bash
+git clone https://github.com/ragirfernando/obrigacoes-backend.git
+cd obrigacoes-backend
+cp .env.example .env
+docker compose up -d --build
+```
+
+A API sobe em http://localhost:8080 quando o MySQL fica saudável. As migrations rodam sozinhas na inicialização.
+
+Para usar pela interface, suba também o frontend:
+
+```bash
+git clone https://github.com/ragirfernando/obrigacoes-frontend.git
+cd obrigacoes-frontend
+docker compose up -d --build
+```
+
+Depois acesse http://localhost:8081.
+
+## Requisitos do desafio e onde foram atendidos
+
+| Requisito | Como foi atendido |
+|---|---|
+| Java 21, Spring Boot e MySQL | Java 21, Spring Boot 4.2 e MySQL 8.4 (`pom.xml`, `docker-compose.yml`) |
+| Flutter | Repositório [obrigacoes-frontend](https://github.com/ragirfernando/obrigacoes-frontend) (Flutter Web) |
+| Docker e Docker Compose | `Dockerfile` multi-stage e `docker-compose.yml` com MySQL e API, healthchecks e volumes |
+| Migrations executadas na inicialização | Flyway (`src/main/resources/db/migration`), com `ddl-auto: validate`: o Hibernate nunca altera o banco |
+| CI/CD | GitHub Actions: `ci.yml` (Checkstyle, build, testes, imagem Docker e smoke test com Compose) e `cd.yml` (publica a imagem no GHCR) |
+| Cadastrar, consultar e editar empresas e usuários, com situação Ativo/Inativo | Pacotes `empresa` e `usuario`: CRUD sem exclusão, com `PATCH .../ativar` e `PATCH .../inativar` |
+| Inativos não recebem novas atribuições, mas continuam consultáveis | Regra na entidade `Obrigacao` (`exigirEmpresaAtiva`, `exigirResponsavelAtivo`). Inativos aparecem nas consultas e nos filtros |
+| Cadastrar, consultar e editar obrigações vinculadas a empresa e responsável | Pacote `obrigacao`: `POST`, `GET`, `PUT` e listagem paginada com filtros |
+| Toda obrigação nasce Pendente; fluxo sem retorno; concluída não muda; garantido pelo backend | `StatusObrigacao.podeAvancarPara` e `Obrigacao.alterarStatus`. Qualquer violação retorna 422 |
+| Vários anexos por obrigação: upload, consulta e recuperação | Pacote `anexo`: upload multipart, listagem e download com o nome original |
+| API REST organizada, com validação e tratamento de exceções | Pacotes por funcionalidade, Bean Validation nos DTOs e `GlobalExceptionHandler` no padrão RFC 7807 |
+| Quadro no Trello | Link no topo deste README |
+| README com tecnologias, execução, ambiente, estrutura, decisões e melhorias | Este documento e o README do frontend |
+
+Além do pedido: histórico de status com data e hora de cada etapa, exclusão de anexos, paginação e filtros
+combináveis nas listagens, Swagger UI, testes de integração contra MySQL real (Testcontainers) e smoke test do
+`docker compose` no CI.
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+    U[Navegador] --> F["Frontend Flutter Web<br/>nginx :8081"]
+    F -- "/api (proxy)" --> A["API Spring Boot<br/>:8080"]
+    A --> DB[("MySQL 8.4<br/>volume mysql_data")]
+    A --> FS[("Arquivos dos anexos<br/>volume uploads")]
+```
+
+Dentro da API, cada funcionalidade (`empresa`, `usuario`, `obrigacao`, `anexo`) tem as mesmas camadas:
+
+```mermaid
+flowchart TB
+    C["Controller + DTOs<br/>(entrada HTTP e Bean Validation)"] --> S["Service<br/>(caso de uso e transação)"]
+    S --> E["Entidade<br/>(regras de negócio)"]
+    S --> R["Repository<br/>(Spring Data JPA + Specification)"]
+    S --> ST["ArmazenamentoArquivos<br/>(disco, trocável por S3)"]
+    H["GlobalExceptionHandler"] -. "ProblemDetail (RFC 7807)" .-> C
+```
+
+- O **controller** só traduz HTTP. Ele valida a entrada e converte a entidade no DTO de resposta.
+- O **service** orquestra o caso de uso dentro de uma transação.
+- A **entidade** guarda as regras: fluxo de status, inativos e obrigação concluída imutável. Assim nenhum caminho
+  consegue alterar uma obrigação sem passar por elas.
+- O **repository** acessa o banco. Os filtros opcionais das listagens são montados com JPA Specification.
+
+## Modelo de dados
+
+```mermaid
+erDiagram
+    EMPRESA ||--o{ OBRIGACAO : "possui"
+    USUARIO ||--o{ OBRIGACAO : "e responsavel por"
+    OBRIGACAO ||--o{ ANEXO : "tem"
+    OBRIGACAO ||--o{ OBRIGACAO_STATUS_HISTORICO : "registra"
+
+    EMPRESA {
+        bigint id PK
+        varchar razao_social
+        varchar cnpj UK "14 digitos, sem mascara"
+        varchar email
+        varchar situacao "ATIVO ou INATIVO"
+    }
+    USUARIO {
+        bigint id PK
+        varchar nome
+        varchar email UK
+        varchar situacao "ATIVO ou INATIVO"
+    }
+    OBRIGACAO {
+        bigint id PK
+        varchar titulo
+        text descricao
+        date data_vencimento
+        varchar status "PENDENTE, EM_ANDAMENTO ou CONCLUIDA"
+        bigint empresa_id FK
+        bigint responsavel_id FK
+    }
+    ANEXO {
+        bigint id PK
+        bigint obrigacao_id FK
+        varchar nome_original
+        varchar nome_armazenado UK "UUID no disco"
+        varchar content_type
+        bigint tamanho_bytes
+    }
+    OBRIGACAO_STATUS_HISTORICO {
+        bigint id PK
+        bigint obrigacao_id FK
+        varchar status_anterior "nulo na criacao"
+        varchar status_novo
+        datetime alterado_em
+    }
+```
+
+Empresa, usuário e obrigação têm `criado_em` e `atualizado_em`. O anexo tem `criado_em`, e o histórico tem
+`alterado_em`. As migrations são `V1__criar_tabelas_iniciais.sql` e `V2__criar_historico_status.sql`. Os valores
+válidos de situação e de status também são garantidos no banco, por `CHECK`.
+
+## Regras de negócio
+
+Fluxo de status da obrigação:
+
+```mermaid
+stateDiagram-v2
+    state "Em andamento" as EmAndamento
+    state "Concluída" as Concluida
+    [*] --> Pendente: cadastro
+    Pendente --> EmAndamento: avançar
+    EmAndamento --> Concluida: avançar
+    Concluida --> [*]
+```
+
+| Regra | Onde é garantida | Testes que cobrem |
+|---|---|---|
+| Toda obrigação nasce Pendente | Construtor de `Obrigacao` | `ObrigacaoTest.obrigacaoNasceComoPendente` |
+| Só avança um passo por vez, sem pular nem voltar (422) | `StatusObrigacao.podeAvancarPara` e `Obrigacao.alterarStatus` | `ObrigacaoTest`, `StatusObrigacaoTest` e, na integração, `naoPermitePularEtapaDoFluxo` e `naoPermiteRetornarParaEstadoAnterior` |
+| Obrigação concluída não muda status, não é editada e não recebe nem perde anexos (422) | `Obrigacao.alterarStatus`, `Obrigacao.atualizar` e `Obrigacao.exigirAnexosEditaveis` | `obrigacaoConcluidaNaoPodeSerAlteradaNemEditada`, `anexoNaoPodeSerEnviadoParaObrigacaoConcluida` e `anexoDeObrigacaoConcluidaNaoPodeSerExcluido` |
+| Empresa ou usuário inativo não pode ser vinculado a uma nova obrigação (422) | Construtor de `Obrigacao` | `empresaInativaNaoPodeReceberNovasObrigacoesMasContinuaConsultavel` e `usuarioInativoNaoPodeReceberNovasObrigacoesMasContinuaConsultavel` |
+| Na edição, não dá para **trocar** para um inativo, mas um vínculo que ficou inativo depois pode ser mantido, para corrigir obrigações antigas | `Obrigacao.atualizar` (só valida quando o vínculo muda) | `edicaoNaoPodeTrocarParaEmpresaOuUsuarioInativo` e `edicaoMantendoVinculoQueFicouInativoEPermitida` |
+| Inativos continuam consultáveis e podem ser reativados | `ativar` e `inativar` em `Empresa` e `Usuario` (sem exclusão) | `reativarEmpresaEUsuarioLiberaNovasObrigacoes` |
+| CNPJ único (com ou sem máscara) e e-mail de usuário único (sem diferenciar maiúsculas), com 409 | Normalização nas entidades, verificação no service e `UNIQUE` no banco | `cnpjDuplicadoRetorna409MesmoComMascaraDiferente` e `emailDeUsuarioDuplicadoRetorna409IgnorandoMaiusculas` |
+| Cada mudança de status fica registrada com data e hora; transição inválida não deixa registro | `ObrigacaoService` grava `HistoricoStatus` na mesma transação | `historicoRegistraACriacaoEACadaAvancoEmOrdem` e `transicaoInvalidaNaoAcrescentaLinhaNoHistorico` |
+| Anexo só é acessado pela obrigação dona dele (404 se for de outra) | `AnexoRepository.findByIdAndObrigacaoId` | `anexoNaoPodeSerBaixadoPorOutraObrigacao` e `excluirAnexoInexistenteOuDeOutraObrigacaoRetorna404` |
+
+Os testes citados sem classe são de `FluxoPrincipalIntegrationTest`, que roda contra um MySQL real.
+
+## API
+
+Todos os endpoints estão documentados no Swagger UI (`/swagger-ui.html`).
+
+| Recurso | Endpoints |
+|---|---|
+| Empresas | `GET /api/empresas`, `POST /api/empresas`, `GET /api/empresas/{id}`, `PUT /api/empresas/{id}`, `PATCH /api/empresas/{id}/ativar`, `PATCH /api/empresas/{id}/inativar` |
+| Usuários | `GET /api/usuarios`, `POST /api/usuarios`, `GET /api/usuarios/{id}`, `PUT /api/usuarios/{id}`, `PATCH /api/usuarios/{id}/ativar`, `PATCH /api/usuarios/{id}/inativar` |
+| Obrigações | `GET /api/obrigacoes`, `POST /api/obrigacoes`, `GET /api/obrigacoes/{id}`, `PUT /api/obrigacoes/{id}`, `PATCH /api/obrigacoes/{id}/status`, `GET /api/obrigacoes/{id}/historico` |
+| Anexos | `POST /api/obrigacoes/{id}/anexos` (multipart, campo `arquivo`), `GET /api/obrigacoes/{id}/anexos`, `GET /api/obrigacoes/{id}/anexos/{anexoId}/download`, `DELETE /api/obrigacoes/{id}/anexos/{anexoId}` |
+
+**Listagens paginadas.** `GET` em empresas, usuários e obrigações aceita `pagina` (padrão `0`) e `tamanho` (padrão
+`20`, máximo `100`). A ordem é fixa, por `id` crescente.
+
+Resposta: `{"conteudo":[...],"pagina":0,"tamanho":20,"totalElementos":37,"totalPaginas":2}`.
+
+**Filtros combináveis**, todos opcionais:
+- Texto busca por "contém", sem diferenciar maiúsculas.
+- Datas usam `yyyy-MM-dd` e são inclusivas. As de cadastro seguem o fuso America/Sao_Paulo.
+- Período invertido retorna 400.
+
+| Listagem | Filtros |
+|---|---|
+| `GET /api/empresas` | `razaoSocial`, `email`, `cnpj` (com ou sem máscara, inteiro ou parcial), `situacao`, `criadoEmDe`, `criadoEmAte` |
+| `GET /api/usuarios` | `nome`, `email`, `situacao`, `criadoEmDe`, `criadoEmAte` |
+| `GET /api/obrigacoes` | `titulo`, `descricao`, `status`, `empresaId`, `responsavelId`, `dataVencimentoDe`, `dataVencimentoAte`, `criadoEmDe`, `criadoEmAte` |
+
+### Roteiro de demonstração
+
+Os comandos abaixo percorrem as principais regras com a aplicação rodando pelo Compose. São exemplos em bash, para
+Linux, macOS ou WSL. No Windows, o mais simples é fazer as mesmas chamadas pelo Swagger UI (o curl do Git Bash pode
+enviar acentos fora de UTF-8).
+
+```bash
+API=http://localhost:8080
+JSON='Content-Type: application/json'
+
+# Cadastros (o CNPJ pode vir com máscara: é guardado só com dígitos)
+curl -s -X POST $API/api/empresas -H "$JSON" \
+  -d '{"razaoSocial":"Padaria Pão Quente Ltda","cnpj":"11.222.333/0001-81","email":"contato@paoquente.com.br"}'
+curl -s -X POST $API/api/usuarios -H "$JSON" -d '{"nome":"Maria Souza","email":"maria@escritorio.com.br"}'
+curl -s -X POST $API/api/obrigacoes -H "$JSON" \
+  -d '{"titulo":"Entregar DCTF","descricao":"Declaração mensal","dataVencimento":"2026-12-20","empresaId":1,"responsavelId":1}'
+# -> "status":"PENDENTE"
+
+# Fluxo de status
+curl -s -X PATCH $API/api/obrigacoes/1/status -H "$JSON" -d '{"status":"CONCLUIDA"}'     # 422: não pode pular etapa
+curl -s -X PATCH $API/api/obrigacoes/1/status -H "$JSON" -d '{"status":"EM_ANDAMENTO"}'  # 200
+curl -s -X PATCH $API/api/obrigacoes/1/status -H "$JSON" -d '{"status":"PENDENTE"}'      # 422: não pode voltar
+
+# Anexos
+echo "relatório de teste" > relatorio.txt
+curl -s -F "arquivo=@relatorio.txt;type=text/plain" $API/api/obrigacoes/1/anexos   # 201
+curl -s $API/api/obrigacoes/1/anexos                                               # lista
+curl -s -OJ $API/api/obrigacoes/1/anexos/1/download                                # baixa com o nome original
+
+# Concluída fica imutável
+curl -s -X PATCH $API/api/obrigacoes/1/status -H "$JSON" -d '{"status":"CONCLUIDA"}'     # 200
+curl -s -F "arquivo=@relatorio.txt;type=text/plain" $API/api/obrigacoes/1/anexos         # 422
+curl -s $API/api/obrigacoes/1/historico                                  # criação e os dois avanços, com data e hora
+
+# Inativos
+curl -s -X PATCH $API/api/empresas/1/inativar                            # 200: continua consultável
+curl -s -X POST $API/api/obrigacoes -H "$JSON" \
+  -d '{"titulo":"GIA","dataVencimento":"2026-12-20","empresaId":1,"responsavelId":1}'  # 422: empresa inativa
+```
+
+Os IDs `1` supõem um banco vazio. Para recomeçar do zero, use `docker compose down -v`.
+
+## Tratamento de erros
+
+Todos os erros seguem o padrão RFC 7807 (`ProblemDetail`), com `title`, `detail`, `status`, `instance` e `timestamp`.
+Exemplo de erro de validação:
+
+```json
+{
+  "title": "Requisição inválida",
+  "status": 400,
+  "detail": "Dados inválidos na requisição.",
+  "erros": { "razaoSocial": "A razão social é obrigatória", "cnpj": "CNPJ inválido" },
+  "instance": "/api/empresas",
+  "timestamp": "2026-12-05T19:05:23.206Z"
+}
+```
+
+| Status | Quando |
+|---|---|
+| 400 | Dados inválidos (com o mapa `erros` por campo), JSON malformado, parâmetro com tipo errado, filtro com período invertido, paginação fora do limite ou arquivo vazio |
+| 404 | Recurso inexistente, ou anexo que não pertence à obrigação informada |
+| 405 / 415 | Método HTTP ou tipo de conteúdo não suportado |
+| 409 | CNPJ ou e-mail já cadastrado |
+| 413 | Arquivo acima do limite (10 MB por arquivo) |
+| 422 | Regra de negócio violada: transição de status inválida, obrigação concluída ou vínculo com inativo |
+| 500 | Erro inesperado ou falha no armazenamento. A resposta não expõe detalhes internos, que ficam só no log |
+
+## Testes
+
+259 testes, todos passando, com cobertura de **95,9% das linhas** e **79,9% dos branches** (JaCoCo). A medição é de
+05/12/2026, com `./mvnw verify`.
+
+| Camada | O que garante | Classes | Testes |
+|---|---|---|---|
+| Domínio (unitário, sem Spring) | Regras das entidades e do fluxo de status | `EmpresaTest`, `UsuarioTest`, `ObrigacaoTest`, `StatusObrigacaoTest` | 39 |
+| Service (Mockito) | Casos de uso, orquestração e histórico | `*ServiceTest` | 68 |
+| Controller (`@WebMvcTest`) | Contrato HTTP: rotas, validação, JSON e códigos de erro | `*ControllerTest` | 82 |
+| Infraestrutura compartilhada | Tratamento de erros e armazenamento em disco | `GlobalExceptionHandlerTest`, `ArmazenamentoLocalTest` | 31 |
+| Integração (Testcontainers + MySQL 8.4 real) | A API ponta a ponta, as migrations Flyway e o mapeamento JPA | `FluxoPrincipalIntegrationTest` e o teste de contexto | 39 |
+
+```bash
+./mvnw verify   # Checkstyle, compilação, testes e relatório de cobertura (Docker precisa estar rodando)
+```
+
+O relatório de cobertura fica em `target/site/jacoco/index.html`.
 
 ## Tecnologias utilizadas
 
 - Java 21
 - Spring Boot 4.2 (Web MVC, Data JPA, Validation, Actuator)
 - MySQL 8.4
-- Flyway (migrations executadas automaticamente na inicialização)
+- Flyway (migrations executadas na inicialização)
 - springdoc-openapi (Swagger UI)
-- JUnit 5 + Testcontainers (testes de integração com MySQL real)
+- JUnit 5, Mockito e Testcontainers (testes de integração com MySQL real)
 - Checkstyle e JaCoCo (estilo e cobertura)
 - Docker e Docker Compose
-- GitHub Actions (CI/CD)
+- GitHub Actions (CI/CD) e GitHub Container Registry
 
 ## Instruções de execução
 
 ### Com Docker Compose (recomendado)
 
-Pré-requisito: Docker com Compose. Em uma pasta limpa (recém-clonada), dois comandos:
+Pré-requisito: Docker com Compose.
 
 ```bash
 cp .env.example .env          # segredos e portas; o .env não é versionado
@@ -45,28 +324,30 @@ docker compose up -d --build
 - Swagger UI: http://localhost:8080/swagger-ui.html
 - Health: http://localhost:8080/actuator/health
 
-Sem o `.env`, o Compose para e avisa quais segredos faltam (`MYSQL_PASSWORD` e `MYSQL_ROOT_PASSWORD` não têm valor padrão).
+Sem o `.env`, o Compose para e avisa quais segredos faltam: `MYSQL_PASSWORD` e `MYSQL_ROOT_PASSWORD` não têm valor
+padrão.
 
 Como funciona:
 
-- **Imagem em dois estágios**: o estágio de build compila o JAR com Maven/JDK; o de runtime só leva o JRE e o JAR,
-  roda com usuário não-root e tem healthcheck em `/actuator/health`.
-- **Ordem de inicialização**: o MySQL tem healthcheck (`mysqladmin ping` via TCP) e a API só sobe quando ele está
-  saudável; o Flyway aplica as migrations no startup.
-- **Volumes**: `mysql_data` (dados do banco) e `uploads` (anexos). Sobrevivem a `docker compose down`.
+- **Imagem em dois estágios**:
+  - o estágio de build compila o JAR com Maven e JDK;
+  - o de runtime leva só o JRE e o JAR, roda com usuário não-root e tem healthcheck em `/actuator/health`.
+- **Ordem de inicialização**: o MySQL tem healthcheck e a API só sobe quando ele está saudável. O Flyway aplica as
+  migrations no startup.
+- **Volumes**: `mysql_data` (dados do banco) e `uploads` (anexos). Os dois sobrevivem a `docker compose down`.
 
-Para parar: `docker compose down` (adicione `-v` para apagar também os volumes de banco e uploads).
+Para parar: `docker compose down`. Para apagar também o banco e os anexos: `docker compose down -v`.
 
-### Local (sem containers para a API)
+### Local (API fora do container)
 
-Pré-requisitos: JDK 21 e um MySQL acessível (pode subir só o banco com `docker compose up -d mysql`).
+Pré-requisitos: JDK 21 e um MySQL acessível. Para subir só o banco: `docker compose up -d mysql`.
 
 ```bash
 ./mvnw spring-boot:run
 ```
 
-Alternativa sem MySQL instalado: execute `TestObrigacoesBackendApplication` (em `src/test`), que sobe a
-aplicação com um MySQL descartável via Testcontainers.
+Sem MySQL instalado, execute `TestObrigacoesBackendApplication`, em `src/test`. Ele sobe a aplicação com um MySQL
+descartável via Testcontainers.
 
 ### Testes e validação
 
@@ -74,22 +355,19 @@ aplicação com um MySQL descartável via Testcontainers.
 ./mvnw verify
 ```
 
-Executa Checkstyle, compilação, testes (Testcontainers exige Docker em execução) e gera o relatório de cobertura
-em `target/site/jacoco/index.html`.
-
 ## Configuração do ambiente
 
-Copie `.env.example` para `.env` (obrigatório para o Docker Compose). O `.env` fica fora do Git: o repositório
-versiona só o `.env.example`, com valores de desenvolvimento. Troque as senhas em qualquer outro ambiente.
+Copie `.env.example` para `.env`. Esse passo é obrigatório para o Docker Compose. O `.env` fica fora do Git: o
+repositório versiona só o `.env.example`, com valores de desenvolvimento. Troque as senhas em qualquer outro ambiente.
 
-| Variável | Default | Descrição |
+| Variável | Padrão | Descrição |
 |---|---|---|
 | `MYSQL_DATABASE` | `obrigacoes` | Nome do banco (container MySQL) |
 | `MYSQL_USER` | `obrigacoes` | Usuário da aplicação |
 | `MYSQL_PASSWORD` | _sem padrão (obrigatória)_ | Senha da aplicação |
 | `MYSQL_ROOT_PASSWORD` | _sem padrão (obrigatória)_ | Senha root do container |
 | `JAVA_OPTS` | `-XX:MaxRAMPercentage=75` | Opções da JVM no container |
-| `MYSQL_PORT` / `API_PORT` | `3307` / `8080` | Portas expostas no host (3307 evita conflito com um MySQL local) |
+| `MYSQL_PORT` / `API_PORT` | `3307` / `8080` | Portas expostas no host (a 3307 evita conflito com um MySQL local) |
 | `DB_URL` | `jdbc:mysql://localhost:3306/obrigacoes?...` | JDBC URL (execução local) |
 | `DB_USERNAME` / `DB_PASSWORD` | `obrigacoes` / `obrigacoes` | Credenciais (execução local) |
 | `UPLOAD_DIR` | `./uploads` (`/app/uploads` no Docker) | Diretório dos anexos |
@@ -100,85 +378,68 @@ versiona só o `.env.example`, com valores de desenvolvimento. Troque as senhas 
 
 | Workflow | Quando roda | O que faz |
 |---|---|---|
-| `ci.yml` | a cada push (exceto `main`) e a cada pull request | **build-and-test**: JDK 21, `./mvnw verify` (Checkstyle, compilação, testes com Testcontainers e relatório JaCoCo, publicado como artefato). **docker-build**: constrói a imagem e sobe a stack com `docker compose up --build --wait` a partir de uma pasta limpa, com smoke test em `/actuator/health` e `/api/empresas` |
-| `cd.yml` | a cada push na `main` | reaproveita o `ci.yml` e, se estiver verde, publica a imagem em `ghcr.io/ragirfernando/obrigacoes-backend` (tags `latest` e `sha`) |
+| `ci.yml` | A cada push (exceto na `main`) e a cada pull request | **build-and-test**: JDK 21 e `./mvnw verify` (Checkstyle, compilação, testes com Testcontainers e relatório JaCoCo, publicado como artefato). **docker-build**: constrói a imagem, sobe a stack com `docker compose up --build --wait` a partir de uma pasta limpa e faz smoke test em `/actuator/health` e `/api/empresas` |
+| `cd.yml` | A cada push na `main` | Reaproveita o `ci.yml` e, se estiver verde, publica a imagem em `ghcr.io/ragirfernando/obrigacoes-backend` (tags `latest` e `sha`) |
 
-Execuções antigas da mesma branch são canceladas quando chega um push novo, e o cache do Maven (inclusive do wrapper)
+Execuções antigas da mesma branch são canceladas quando chega um push novo. O cache do Maven, inclusive do wrapper,
 acelera os builds.
 
 ## Estrutura do projeto
 
 ```
 .
-├── .github/workflows/        # ci.yml (build/validação/testes) e cd.yml (publicação da imagem)
+├── .github/workflows/        # ci.yml (build, validação, testes, smoke test) e cd.yml (publicação da imagem)
 ├── src/main/java/br/com/player/obrigacoes/
+│   ├── empresa/              # entidade, controller, service, repository, specs (filtros) e dto/
+│   ├── usuario/              # idem
+│   ├── obrigacao/            # entidade Obrigacao (regras de status e de inativos), StatusObrigacao,
+│   │                         #   HistoricoStatus, controller, service, repository, specs e dto/
+│   ├── anexo/                # entidade, controller (upload, listagem, download, exclusão), service e dto/
+│   ├── shared/
+│   │   ├── domain/           # Situacao (Ativo/Inativo)
+│   │   ├── exception/        # exceções de negócio e GlobalExceptionHandler (ProblemDetail)
+│   │   ├── persistence/      # critérios reutilizados pelos filtros (JPA Specification)
+│   │   ├── storage/          # ArmazenamentoArquivos (abstração) e ArmazenamentoLocal (disco)
+│   │   └── web/              # paginação (Paginacao, PaginaResponse)
 │   └── ObrigacoesBackendApplication.java
 ├── src/main/resources/
-│   ├── application.yml       # configuração via variáveis de ambiente
-│   └── db/migration/         # migrations Flyway (V1__..., V2__...)
-├── src/test/java/            # testes (Testcontainers)
+│   ├── application.yml       # configuração por variáveis de ambiente
+│   └── db/migration/         # Flyway: V1 (tabelas iniciais) e V2 (histórico de status)
+├── src/test/java/            # testes por pacote (domínio, service, controller) e FluxoPrincipalIntegrationTest
 ├── checkstyle.xml
-├── Dockerfile                # build multi-stage, usuário não-root
+├── Dockerfile                # build multi-stage, usuário não-root, healthcheck
 ├── docker-compose.yml        # mysql + api
 └── pom.xml
 ```
 
-Organização planejada do código: pacotes por funcionalidade (`empresa`, `usuario`, `obrigacao`, `anexo`), cada um com
-`controller`, `service`, `repository`, `dto` e `mapper`, mais um pacote `shared` (tratamento global de exceções e
-configurações).
-
 ## Decisões arquiteturais
 
-- **Maven Wrapper**: o build não depende de Maven instalado na máquina nem no CI.
-- **Pacotes por funcionalidade**: mantém cada parte do domínio coesa e facilita evoluir ou extrair módulos.
-- **Schema somente via Flyway**: `ddl-auto: validate`; o Hibernate nunca altera o banco, e qualquer divergência entre
-  entidade e migration falha na inicialização.
-- **Regras de negócio no backend**: o fluxo de status da obrigação (Pendente → Em andamento → Concluída, sem retorno e
-  sem alteração após concluída) e a restrição de registros inativos serão garantidos na camada de domínio/serviço, não
-  apenas no cliente.
-- **Inativação em vez de exclusão**: empresas e usuários são marcados como inativos, preservando o histórico.
-- **Erros no padrão RFC 7807** (`ProblemDetail`), habilitado no Spring MVC.
-- **Anexos**: arquivos em disco (volume Docker) e metadados no MySQL, atrás de uma abstração de storage para permitir
-  trocar por S3/MinIO.
-- **Exclusão de anexos** (`DELETE /api/obrigacoes/{obrigacaoId}/anexos/{anexoId}`, responde 204): o registro é
-  removido na transação e o arquivo só depois do commit, então uma falha ao apagar o arquivo deixa no máximo um
-  arquivo órfão (registrada em log), nunca um registro apontando para um arquivo inexistente. Anexo inexistente ou de
-  outra obrigação retorna 404.
-- **Histórico de status** (`GET /api/obrigacoes/{id}/historico`, 404 se a obrigação não existir): a tabela
-  `obrigacao_status_historico` guarda uma linha na criação (`statusAnterior` nulo) e uma a cada avanço, com data e
-  hora, em ordem cronológica. A linha é gravada na mesma transação da mudança de status, então nunca há avanço sem
-  registro, e uma transição inválida não deixa linha. É um endpoint separado para não pesar a listagem paginada.
-  O enum `StatusObrigacao` continua sendo a regra do fluxo (por isso não há tabela de cadastro de status: são três
-  valores fixos e o `CHECK` das colunas já os garante). A migration `V2` preenche o histórico das obrigações já
-  existentes: a data da criação é exata e as dos avanços são aproximadas (`atualizado_em`), pois antes disso o
-  momento de cada avanço não era guardado.
-- **Obrigação concluída é imutável também nos anexos**: tanto o envio (`POST`) quanto a exclusão (`DELETE`) retornam
-  422. A regra fica na entidade `Obrigacao` (`exigirAnexosEditaveis`) e vale antes de qualquer gravação em disco.
-  Consulta e download continuam disponíveis.
-- **Testes com Testcontainers**: rodam contra um MySQL real, validando também as migrations.
-- **Listagens paginadas**: `GET /api/empresas`, `/api/usuarios` e `/api/obrigacoes` aceitam `pagina` (padrão `0`) e
-  `tamanho` (padrão `20`, máximo `100`), além dos filtros `situacao`/`status`, com ordem fixa por `id` crescente.
-  Valores fora do limite retornam 400. Exemplo: `GET /api/usuarios?pagina=0&tamanho=2` →
-  `{"conteudo":[...],"pagina":0,"tamanho":2,"totalElementos":37,"totalPaginas":19}`.
-- **Filtros combináveis nas listagens** (JPA Specification): todos são opcionais, podem ser enviados juntos, só
-  alguns ou nenhum, e só entram na consulta quando informados. Campos de texto buscam por "contém", sem diferenciar
-  maiúsculas de minúsculas. Datas usam `yyyy-MM-dd`, são inclusivas e as de cadastro seguem o fuso America/Sao_Paulo.
-  Período invertido (data inicial depois da final) retorna 400.
-  - `GET /api/usuarios`: `nome`, `email`, `situacao`, `criadoEmDe`, `criadoEmAte`.
-  - `GET /api/empresas`: `razaoSocial`, `email`, `cnpj` (com ou sem máscara, inteiro ou parcial), `situacao`,
-    `criadoEmDe`, `criadoEmAte`.
-  - `GET /api/obrigacoes`: `titulo`, `descricao`, `dataVencimentoDe`, `dataVencimentoAte`, `status`, `empresaId`,
-    `responsavelId`, `criadoEmDe`, `criadoEmAte`.
-
-  Exemplo: `GET /api/obrigacoes?titulo=dctf&status=PENDENTE&empresaId=1&dataVencimentoAte=2026-12-31&pagina=0`.
-- **CI/CD**: CI valida estilo, compila, testa e confere o build da imagem; na `main`, o CD publica a imagem no GHCR.
+| Decisão | Motivo |
+|---|---|
+| Maven Wrapper | O build não depende de Maven instalado na máquina nem no CI |
+| Pacotes por funcionalidade (`empresa`, `usuario`, `obrigacao`, `anexo`) e um `shared` | Cada parte do domínio fica coesa e fácil de achar, e pode ser extraída depois |
+| Regras de negócio na entidade, não no service nem no front | O fluxo de status, os inativos e a imutabilidade da concluída valem para qualquer caminho que altere uma obrigação. São testáveis sem Spring e sem banco. O front só reflete as regras; quem garante é a API |
+| Inativação em vez de exclusão | Preserva o histórico. Empresas e usuários antigos continuam visíveis nas obrigações e nos filtros |
+| Schema só pelo Flyway (`ddl-auto: validate`) | O banco evolui por migrations versionadas. Se a entidade divergir da migration, a aplicação nem sobe, e o problema aparece no CI |
+| Erros no padrão RFC 7807 com um único `GlobalExceptionHandler` | Todos os erros têm o mesmo formato. O front mostra os erros de validação no próprio campo, usando o mapa `erros` |
+| Histórico de status em tabela própria | O status atual fica em `obrigacao` e cada mudança é registrada com data e hora, na mesma transação, então nunca há avanço sem registro. Não há tabela de cadastro de status: são três valores fixos, o enum define o fluxo e o `CHECK` garante os valores no banco |
+| Histórico num endpoint separado (`/historico`) | Só o detalhe precisa dele, e a listagem paginada não carrega dados que não usa |
+| Migration V2 preenche o histórico das obrigações existentes | A data de criação é exata. As dos avanços são aproximadas (`atualizado_em`), porque antes o momento de cada avanço não era guardado |
+| Anexos em disco, atrás da interface `ArmazenamentoArquivos` | É simples para rodar com Docker (volume `uploads`). Para trocar por S3 ou MinIO, basta uma nova implementação, sem mudar o service. No disco o nome é um UUID, o que evita colisão e caminhos maliciosos. O nome original fica no banco e volta no download |
+| Exclusão de anexo: registro na transação, arquivo depois do commit | Uma falha ao apagar o arquivo deixa no máximo um arquivo órfão (registrado em log), nunca um registro apontando para um arquivo inexistente |
+| Concluída imutável também nos anexos | Envio e exclusão retornam 422 (`exigirAnexosEditaveis`), antes de qualquer gravação em disco. Consulta e download continuam liberados |
+| Na edição, inativo só é bloqueado quando o vínculo muda | Uma obrigação antiga cujo responsável foi inativado ainda pode ter título ou data corrigidos, mas não pode ser atribuída a um inativo |
+| Paginação com tamanho máximo de 100 e ordem por `id` | A ordem é previsível entre páginas e não há como pedir a tabela inteira de uma vez. O front usa busca sob demanda nos campos de seleção |
+| Filtros opcionais com JPA Specification | Só entram na consulta os filtros informados, em qualquer combinação, sem um método de repositório por combinação |
+| Testes de integração com Testcontainers (MySQL real) | Validam as migrations e o SQL de verdade, sem um banco em memória com dialeto diferente |
+| CI com smoke test do `docker compose` | Garante que o passo a passo deste README funciona em uma pasta limpa, não só que o código compila |
 
 ## Melhorias futuras
 
-- Autenticação e autorização (JWT com Spring Security).
-- Armazenamento de anexos em S3/MinIO.
-- Ordenação configurável e filtros adicionais nas listagens.
-- Notificações de vencimento de obrigações.
-- Auditoria completa (quem alterou o quê): o histórico de status já guarda quando, falta o autor, que depende de
+- Autenticação e autorização (JWT com Spring Security), com perfis de acesso.
+- Auditoria completa (quem alterou o quê). O histórico de status já guarda quando; falta o autor, que depende de
   autenticação.
-- Observabilidade (métricas e logs estruturados).
+- Armazenamento de anexos em S3/MinIO, com antivírus e limite de tipos de arquivo.
+- Ordenação configurável e filtros adicionais nas listagens.
+- Notificações de obrigações próximas do vencimento ou vencidas.
+- Observabilidade: métricas (Micrometer/Prometheus) e logs estruturados.
