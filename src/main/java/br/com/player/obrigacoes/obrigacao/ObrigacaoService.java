@@ -7,6 +7,7 @@ import br.com.player.obrigacoes.obrigacao.dto.ObrigacaoRequest;
 import br.com.player.obrigacoes.shared.exception.RecursoNaoEncontradoException;
 import br.com.player.obrigacoes.usuario.Usuario;
 import br.com.player.obrigacoes.usuario.UsuarioService;
+import java.util.List;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -17,12 +18,14 @@ import org.springframework.transaction.annotation.Transactional;
 public class ObrigacaoService {
 
     private final ObrigacaoRepository repository;
+    private final HistoricoStatusRepository historicoRepository;
     private final EmpresaService empresaService;
     private final UsuarioService usuarioService;
 
-    public ObrigacaoService(ObrigacaoRepository repository, EmpresaService empresaService,
-            UsuarioService usuarioService) {
+    public ObrigacaoService(ObrigacaoRepository repository, HistoricoStatusRepository historicoRepository,
+            EmpresaService empresaService, UsuarioService usuarioService) {
         this.repository = repository;
+        this.historicoRepository = historicoRepository;
         this.empresaService = empresaService;
         this.usuarioService = usuarioService;
     }
@@ -31,8 +34,10 @@ public class ObrigacaoService {
     public Obrigacao cadastrar(ObrigacaoRequest request) {
         Empresa empresa = empresaService.buscarPorId(request.empresaId());
         Usuario responsavel = usuarioService.buscarPorId(request.responsavelId());
-        return repository.save(new Obrigacao(request.titulo().trim(), request.descricao(),
+        Obrigacao obrigacao = repository.save(new Obrigacao(request.titulo().trim(), request.descricao(),
                 request.dataVencimento(), empresa, responsavel));
+        historicoRepository.save(HistoricoStatus.criacao(obrigacao));
+        return obrigacao;
     }
 
     @Transactional(readOnly = true)
@@ -58,7 +63,16 @@ public class ObrigacaoService {
     @Transactional
     public Obrigacao alterarStatus(Long id, StatusObrigacao destino) {
         Obrigacao obrigacao = buscarPorId(id);
+        StatusObrigacao anterior = obrigacao.getStatus();
         obrigacao.alterarStatus(destino);
+        historicoRepository.save(HistoricoStatus.transicao(obrigacao, anterior, destino));
         return obrigacao;
+    }
+
+    /** Mudanças de status em ordem cronológica; 404 se a obrigação não existir. */
+    @Transactional(readOnly = true)
+    public List<HistoricoStatus> historico(Long id) {
+        buscarPorId(id);
+        return historicoRepository.findAllByObrigacaoIdOrderByAlteradoEmAscIdAsc(id);
     }
 }

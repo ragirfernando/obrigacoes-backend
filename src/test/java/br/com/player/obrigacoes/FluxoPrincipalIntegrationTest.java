@@ -362,6 +362,42 @@ class FluxoPrincipalIntegrationTest {
     }
 
     @Test
+    void historicoRegistraACriacaoEACadaAvancoEmOrdem() throws Exception {
+        long obrigacaoId = criarObrigacaoNova();
+        alterarStatus(obrigacaoId, "EM_ANDAMENTO").andExpect(status().isOk());
+        alterarStatus(obrigacaoId, "CONCLUIDA").andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/obrigacoes/" + obrigacaoId + "/historico"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[0].statusAnterior").doesNotExist())
+                .andExpect(jsonPath("$[0].statusNovo").value("PENDENTE"))
+                .andExpect(jsonPath("$[1].statusAnterior").value("PENDENTE"))
+                .andExpect(jsonPath("$[1].statusNovo").value("EM_ANDAMENTO"))
+                .andExpect(jsonPath("$[2].statusAnterior").value("EM_ANDAMENTO"))
+                .andExpect(jsonPath("$[2].statusNovo").value("CONCLUIDA"))
+                .andExpect(jsonPath("$[0].alteradoEm").isNotEmpty())
+                .andExpect(jsonPath("$[2].alteradoEm").isNotEmpty());
+    }
+
+    @Test
+    void transicaoInvalidaNaoAcrescentaLinhaNoHistorico() throws Exception {
+        long obrigacaoId = criarObrigacaoNova();
+
+        alterarStatus(obrigacaoId, "CONCLUIDA").andExpect(status().isUnprocessableContent());
+
+        mockMvc.perform(get("/api/obrigacoes/" + obrigacaoId + "/historico"))
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].statusNovo").value("PENDENTE"));
+    }
+
+    @Test
+    void historicoDeObrigacaoInexistenteRetorna404() throws Exception {
+        mockMvc.perform(get("/api/obrigacoes/999999999/historico"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void naoPermiteRetornarParaEstadoAnterior() throws Exception {
         long obrigacaoId = criarObrigacaoNova();
         alterarStatus(obrigacaoId, "EM_ANDAMENTO").andExpect(status().isOk());
@@ -439,6 +475,49 @@ class FluxoPrincipalIntegrationTest {
         mockMvc.perform(get("/api/empresas/" + empresaId)).andExpect(status().isOk());
         ultimaPagina("/api/empresas", "situacao", "INATIVO")
                 .andExpect(jsonPath("$.conteudo[*].id").value(hasItem((int) empresaId)));
+    }
+
+    @Test
+    void edicaoNaoPodeTrocarParaEmpresaOuUsuarioInativo() throws Exception {
+        long empresaId = criarEmpresa(cnpjValido());
+        long usuarioId = criarUsuario(emailUnico());
+        long obrigacaoId = criarObrigacao(empresaId, usuarioId);
+        long empresaInativaId = criarEmpresa(cnpjValido());
+        long usuarioInativoId = criarUsuario(emailUnico());
+        mockMvc.perform(patch("/api/empresas/" + empresaInativaId + "/inativar")).andExpect(status().isOk());
+        mockMvc.perform(patch("/api/usuarios/" + usuarioInativoId + "/inativar")).andExpect(status().isOk());
+
+        mockMvc.perform(put("/api/obrigacoes/" + obrigacaoId)
+                        .contentType(MediaType.APPLICATION_JSON).content(obrigacaoJson(empresaInativaId, usuarioId)))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail").value("Empresa inativa não pode ser vinculada a uma obrigação."));
+        mockMvc.perform(put("/api/obrigacoes/" + obrigacaoId)
+                        .contentType(MediaType.APPLICATION_JSON).content(obrigacaoJson(empresaId, usuarioInativoId)))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail").value("Usuário inativo não pode ser responsável por uma obrigação."));
+
+        mockMvc.perform(get("/api/obrigacoes/" + obrigacaoId))
+                .andExpect(jsonPath("$.empresa.id").value(empresaId))
+                .andExpect(jsonPath("$.responsavel.id").value(usuarioId));
+    }
+
+    @Test
+    void edicaoMantendoVinculoQueFicouInativoEPermitida() throws Exception {
+        long empresaId = criarEmpresa(cnpjValido());
+        long usuarioId = criarUsuario(emailUnico());
+        long obrigacaoId = criarObrigacao(empresaId, usuarioId);
+        mockMvc.perform(patch("/api/empresas/" + empresaId + "/inativar")).andExpect(status().isOk());
+        mockMvc.perform(patch("/api/usuarios/" + usuarioId + "/inativar")).andExpect(status().isOk());
+
+        String corrigida = """
+                {"titulo":"Entregar DCTF retificadora","dataVencimento":"2026-12-31",
+                 "empresaId":%d,"responsavelId":%d}""".formatted(empresaId, usuarioId);
+        mockMvc.perform(put("/api/obrigacoes/" + obrigacaoId)
+                        .contentType(MediaType.APPLICATION_JSON).content(corrigida))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.titulo").value("Entregar DCTF retificadora"))
+                .andExpect(jsonPath("$.empresa.id").value(empresaId))
+                .andExpect(jsonPath("$.responsavel.id").value(usuarioId));
     }
 
     @Test
