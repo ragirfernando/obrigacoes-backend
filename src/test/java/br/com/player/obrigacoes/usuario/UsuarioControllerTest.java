@@ -17,6 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import br.com.player.obrigacoes.shared.domain.Situacao;
 import br.com.player.obrigacoes.shared.exception.ConflitoException;
 import br.com.player.obrigacoes.shared.exception.RecursoNaoEncontradoException;
+import br.com.player.obrigacoes.shared.web.Paginacao;
 import br.com.player.obrigacoes.usuario.dto.UsuarioFiltro;
 import br.com.player.obrigacoes.usuario.dto.UsuarioRequest;
 import java.time.LocalDate;
@@ -29,7 +30,6 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -141,7 +141,7 @@ class UsuarioControllerTest {
                 .andExpect(jsonPath("$.totalElementos").value(2))
                 .andExpect(jsonPath("$.totalPaginas").value(1));
 
-        verify(service).listar(UsuarioFiltro.semFiltro(), PageRequest.of(0, 20, Sort.by(Sort.Direction.ASC, "id")));
+        verify(service).listar(UsuarioFiltro.semFiltro(), PageRequest.of(0, 20, Paginacao.ORDENACAO));
     }
 
     @Test
@@ -159,7 +159,7 @@ class UsuarioControllerTest {
 
         verify(service).listar(new UsuarioFiltro(Situacao.ATIVO, "maria", "escritorio",
                         LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31)),
-                PageRequest.of(1, 1, Sort.by(Sort.Direction.ASC, "id")));
+                PageRequest.of(1, 1, Paginacao.ORDENACAO));
     }
 
     @Test

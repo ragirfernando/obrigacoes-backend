@@ -19,6 +19,7 @@ import br.com.player.obrigacoes.obrigacao.dto.ObrigacaoFiltro;
 import br.com.player.obrigacoes.obrigacao.dto.ObrigacaoRequest;
 import br.com.player.obrigacoes.shared.exception.RecursoNaoEncontradoException;
 import br.com.player.obrigacoes.shared.exception.RegraNegocioException;
+import br.com.player.obrigacoes.shared.web.Paginacao;
 import br.com.player.obrigacoes.usuario.Usuario;
 import java.time.LocalDate;
 import java.util.List;
@@ -30,7 +31,6 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -123,7 +123,7 @@ class ObrigacaoControllerTest {
                 .andExpect(jsonPath("$.totalPaginas").value(1));
 
         verify(service).listar(ObrigacaoFiltro.semFiltro(),
-                PageRequest.of(0, 20, Sort.by(Sort.Direction.ASC, "id")));
+                PageRequest.of(0, 20, Paginacao.ORDENACAO));
     }
 
     @Test
@@ -143,7 +143,7 @@ class ObrigacaoControllerTest {
         verify(service).listar(new ObrigacaoFiltro("dctf", "mensal", LocalDate.of(2026, 1, 1),
                         LocalDate.of(2026, 12, 31), StatusObrigacao.CONCLUIDA, 1L, 2L,
                         LocalDate.of(2026, 2, 1), LocalDate.of(2026, 3, 31)),
-                PageRequest.of(4, 10, Sort.by(Sort.Direction.ASC, "id")));
+                PageRequest.of(4, 10, Paginacao.ORDENACAO));
     }
 
     @Test

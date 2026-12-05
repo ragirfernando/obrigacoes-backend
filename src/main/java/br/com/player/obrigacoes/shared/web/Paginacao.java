@@ -5,10 +5,13 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 
 /**
- * Regras de paginação das listagens: valores padrão, limite de tamanho e ordem fixa por id crescente (ordem estável
- * entre páginas; ordenação configurável fica como melhoria futura).
+ * Regras de paginação das listagens: valores padrão, limite de tamanho e ordem fixa por data de criação decrescente
+ * (mais recentes primeiro). O id decrescente desempata registros criados no mesmo instante, mantendo a ordem estável
+ * entre páginas. Ordenação configurável fica como melhoria futura.
  */
 public final class Paginacao {
+
+    public static final Sort ORDENACAO = Sort.by(Sort.Order.desc("criadoEm"), Sort.Order.desc("id"));
 
     public static final String PAGINA_PADRAO = "0";
     public static final String TAMANHO_PADRAO = "20";
@@ -21,6 +24,6 @@ public final class Paginacao {
     }
 
     public static Pageable de(int pagina, int tamanho) {
-        return PageRequest.of(pagina, tamanho, Sort.by(Sort.Direction.ASC, "id"));
+        return PageRequest.of(pagina, tamanho, ORDENACAO);
     }
 }
