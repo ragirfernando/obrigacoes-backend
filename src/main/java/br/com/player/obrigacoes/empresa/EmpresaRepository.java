@@ -8,4 +8,8 @@ public interface EmpresaRepository extends JpaRepository<Empresa, Long>, JpaSpec
     boolean existsByCnpj(String cnpj);
 
     boolean existsByCnpjAndIdNot(String cnpj, Long id);
+
+    boolean existsByEmail(String email);
+
+    boolean existsByEmailAndIdNot(String email, Long id);
 }

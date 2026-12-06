@@ -30,7 +30,7 @@ public class Empresa {
     @Column(nullable = false, length = 14, unique = true)
     private String cnpj;
 
-    @Column(length = 150)
+    @Column(length = 150, unique = true)
     private String email;
 
     @Enumerated(EnumType.STRING)

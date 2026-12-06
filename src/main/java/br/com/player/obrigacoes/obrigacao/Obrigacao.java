@@ -1,6 +1,7 @@
 package br.com.player.obrigacoes.obrigacao;
 
 import br.com.player.obrigacoes.empresa.Empresa;
+import br.com.player.obrigacoes.shared.exception.CampoInvalidoException;
 import br.com.player.obrigacoes.shared.exception.RegraNegocioException;
 import br.com.player.obrigacoes.usuario.Usuario;
 import jakarta.persistence.Column;
@@ -63,9 +64,13 @@ public class Obrigacao {
     protected Obrigacao() {
     }
 
-    /** Toda obrigação nasce Pendente, e só pode ser vinculada a empresa e usuário ativos. */
+    /**
+     * Toda obrigação nasce Pendente, vence hoje ou depois e só pode ser vinculada a empresa e usuário ativos.
+     * {@code hoje} vem do relógio da aplicação, para a regra ser testável.
+     */
     public Obrigacao(String titulo, String descricao, LocalDate dataVencimento, Empresa empresa,
-            Usuario responsavel) {
+            Usuario responsavel, LocalDate hoje) {
+        exigirVencimentoAPartirDe(dataVencimento, hoje);
         exigirEmpresaAtiva(empresa);
         exigirResponsavelAtivo(responsavel);
         this.titulo = titulo;
@@ -76,13 +81,18 @@ public class Obrigacao {
     }
 
     /**
-     * Edita os dados da obrigação. Empresa e responsável só são validados como ativos quando são trocados,
-     * para que obrigações antigas cujo vínculo ficou inativo ainda possam ser corrigidas. Não altera o status.
+     * Edita os dados da obrigação. Vencimento, empresa e responsável só são validados quando são trocados: um novo
+     * vencimento precisa ser hoje ou depois, como no cadastro, e uma nova empresa ou um novo responsável precisam estar
+     * ativos. Assim uma obrigação já vencida, ou cujo vínculo ficou inativo, ainda pode ter os outros dados corrigidos
+     * sem inventar um vencimento novo. Não altera o status.
      */
     public void atualizar(String titulo, String descricao, LocalDate dataVencimento, Empresa empresa,
-            Usuario responsavel) {
+            Usuario responsavel, LocalDate hoje) {
         if (status == StatusObrigacao.CONCLUIDA) {
             throw new RegraNegocioException("Obrigação concluída não pode ser editada.");
+        }
+        if (!dataVencimento.equals(this.dataVencimento)) {
+            exigirVencimentoAPartirDe(dataVencimento, hoje);
         }
         if (!this.empresa.equals(empresa)) {
             exigirEmpresaAtiva(empresa);
@@ -116,6 +126,12 @@ public class Obrigacao {
     public void exigirAnexosEditaveis() {
         if (status == StatusObrigacao.CONCLUIDA) {
             throw new RegraNegocioException("Obrigação concluída não pode ter anexos enviados ou excluídos.");
+        }
+    }
+
+    private static void exigirVencimentoAPartirDe(LocalDate dataVencimento, LocalDate hoje) {
+        if (dataVencimento.isBefore(hoje)) {
+            throw new CampoInvalidoException("dataVencimento", "A data de vencimento não pode ser anterior a hoje");
         }
     }
 

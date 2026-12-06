@@ -22,6 +22,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -32,8 +34,12 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -58,8 +64,22 @@ class FluxoPrincipalIntegrationTest {
         registry.add("app.storage.upload-dir", () -> diretorioUploads.toString());
     }
 
+    /** Relógio fixo: os testes usam vencimentos de 2026 e 2027 e não podem quebrar conforme o calendário avança. */
+    @TestConfiguration
+    static class RelogioFixoConfig {
+
+        @Bean
+        @Primary
+        Clock relogioDosTestes() {
+            return Clock.fixed(Instant.parse("2026-01-01T15:00:00Z"), Criterios.FUSO);
+        }
+    }
+
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     // ---------- fluxo principal ----------
 
@@ -440,6 +460,57 @@ class FluxoPrincipalIntegrationTest {
                 .andExpect(jsonPath("$.status").value("PENDENTE"));
     }
 
+    @Test
+    void vencimentoAnteriorAHojeRetorna400NoCampoNoCadastroENaEdicao() throws Exception {
+        long empresaId = criarEmpresa(cnpjValido());
+        long usuarioId = criarUsuario(emailUnico());
+        String mensagem = "A data de vencimento não pode ser anterior a hoje";
+
+        // O relógio dos testes está em 2026-01-01: 2025-12-31 é ontem.
+        String ontem = """
+                {"titulo":"Entregar DCTF","dataVencimento":"2025-12-31","empresaId":%d,"responsavelId":%d}"""
+                .formatted(empresaId, usuarioId);
+        mockMvc.perform(post("/api/obrigacoes").contentType(MediaType.APPLICATION_JSON).content(ontem))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erros.dataVencimento").value(mensagem));
+
+        long obrigacaoId = criarObrigacao(empresaId, usuarioId);
+        mockMvc.perform(put("/api/obrigacoes/" + obrigacaoId).contentType(MediaType.APPLICATION_JSON).content(ontem))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erros.dataVencimento").value(mensagem));
+        mockMvc.perform(get("/api/obrigacoes/" + obrigacaoId))
+                .andExpect(jsonPath("$.dataVencimento").value("2026-12-31"));
+
+        String hoje = ontem.replace("2025-12-31", "2026-01-01");
+        mockMvc.perform(put("/api/obrigacoes/" + obrigacaoId).contentType(MediaType.APPLICATION_JSON).content(hoje))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dataVencimento").value("2026-01-01"));
+    }
+
+    @Test
+    void obrigacaoVencidaPodeSerEditadaMantendoOVencimento() throws Exception {
+        long empresaId = criarEmpresa(cnpjValido());
+        long usuarioId = criarUsuario(emailUnico());
+        long obrigacaoId = criarObrigacao(empresaId, usuarioId);
+        // A API não cadastra vencimento passado: simula uma obrigação que venceu direto no banco.
+        jdbcTemplate.update("UPDATE obrigacao SET data_vencimento = '2025-12-20' WHERE id = ?", obrigacaoId);
+
+        String mantido = """
+                {"titulo":"Título corrigido","dataVencimento":"2025-12-20","empresaId":%d,"responsavelId":%d}"""
+                .formatted(empresaId, usuarioId);
+        mockMvc.perform(put("/api/obrigacoes/" + obrigacaoId).contentType(MediaType.APPLICATION_JSON).content(mantido))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.titulo").value("Título corrigido"))
+                .andExpect(jsonPath("$.dataVencimento").value("2025-12-20"));
+
+        String outraDataPassada = mantido.replace("2025-12-20", "2025-12-21");
+        mockMvc.perform(put("/api/obrigacoes/" + obrigacaoId).contentType(MediaType.APPLICATION_JSON)
+                        .content(outraDataPassada))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erros.dataVencimento")
+                        .value("A data de vencimento não pode ser anterior a hoje"));
+    }
+
     // ---------- registros inativos ----------
 
     @Test
@@ -553,6 +624,29 @@ class FluxoPrincipalIntegrationTest {
         mockMvc.perform(post("/api/usuarios").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"nome\":\"Outra Pessoa\",\"email\":\"" + email.toUpperCase() + "\"}"))
                 .andExpect(status().isConflict());
+    }
+
+    @Test
+    void emailDeEmpresaDuplicadoRetorna409NoCadastroENaEdicao() throws Exception {
+        String email = emailUnico();
+        criarEmpresa("Joalheria Ltda", cnpjValido(), email);
+
+        mockMvc.perform(post("/api/empresas").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"razaoSocial\":\"Outra Ltda\",\"cnpj\":\"" + cnpjValido()
+                                + "\",\"email\":\"" + email.toUpperCase() + "\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("Já existe uma empresa cadastrada com o e-mail " + email));
+
+        long outra = criarEmpresa("Outra Ltda", cnpjValido(), emailUnico());
+        mockMvc.perform(put("/api/empresas/" + outra).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"razaoSocial\":\"Outra Ltda\",\"cnpj\":\"" + cnpjValido()
+                                + "\",\"email\":\"" + email + "\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("Já existe outra empresa cadastrada com o e-mail " + email));
+
+        // O e-mail é opcional: várias empresas sem e-mail continuam permitidas.
+        criarEmpresa(cnpjValido());
+        criarEmpresa(cnpjValido());
     }
 
     @Test
