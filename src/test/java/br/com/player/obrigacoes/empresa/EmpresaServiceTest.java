@@ -62,6 +62,19 @@ class EmpresaServiceTest {
         Empresa salva = service.cadastrar(new EmpresaRequest("Padaria Ltda", "11222333000181", "  "));
 
         assertThat(salva.getEmail()).isNull();
+        verify(repository, never()).existsByEmail(any());
+    }
+
+    @Test
+    void cadastrarComEmailDuplicadoLancaConflito() {
+        when(repository.existsByEmail("contato@padaria.com")).thenReturn(true);
+
+        assertThatThrownBy(() -> service.cadastrar(
+                new EmpresaRequest("Padaria Ltda", "11.222.333/0001-81", " Contato@Padaria.com ")))
+                .isInstanceOf(ConflitoException.class)
+                .hasMessageContaining("contato@padaria.com");
+
+        verify(repository, never()).save(any());
     }
 
     @Test
@@ -145,6 +158,20 @@ class EmpresaServiceTest {
                 .isInstanceOf(ConflitoException.class);
 
         assertThat(empresa.getCnpj()).isEqualTo("11222333000181");
+    }
+
+    @Test
+    void atualizarComEmailDeOutraEmpresaLancaConflito() {
+        Empresa empresa = empresaExistente();
+        when(repository.findById(1L)).thenReturn(Optional.of(empresa));
+        when(repository.existsByEmailAndIdNot("outra@empresa.com", 1L)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.atualizar(1L,
+                new EmpresaRequest("Padaria Ltda", "11222333000181", "outra@empresa.com")))
+                .isInstanceOf(ConflitoException.class)
+                .hasMessageContaining("outra@empresa.com");
+
+        assertThat(empresa.getEmail()).isEqualTo("contato@padaria.com");
     }
 
     @Test

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import br.com.player.obrigacoes.empresa.Empresa;
+import br.com.player.obrigacoes.shared.exception.CampoInvalidoException;
 import br.com.player.obrigacoes.shared.exception.RegraNegocioException;
 import br.com.player.obrigacoes.usuario.Usuario;
 import java.time.LocalDate;
@@ -15,6 +16,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 class ObrigacaoTest {
 
     private static final LocalDate VENCIMENTO = LocalDate.of(2026, 12, 31);
+    private static final LocalDate HOJE = LocalDate.of(2026, 1, 1);
 
     private Empresa empresa;
     private Usuario responsavel;
@@ -28,7 +30,7 @@ class ObrigacaoTest {
     }
 
     private Obrigacao novaObrigacao() {
-        return new Obrigacao("Entregar DCTF", "Declaração mensal", VENCIMENTO, empresa, responsavel);
+        return new Obrigacao("Entregar DCTF", "Declaração mensal", VENCIMENTO, empresa, responsavel, HOJE);
     }
 
     private Obrigacao obrigacaoConcluida() {
@@ -156,7 +158,7 @@ class ObrigacaoTest {
         Obrigacao obrigacao = novaObrigacao();
         obrigacao.alterarStatus(StatusObrigacao.EM_ANDAMENTO);
 
-        obrigacao.atualizar("Novo título", null, VENCIMENTO.plusDays(10), empresa, responsavel);
+        obrigacao.atualizar("Novo título", null, VENCIMENTO.plusDays(10), empresa, responsavel, HOJE);
 
         assertThat(obrigacao.getTitulo()).isEqualTo("Novo título");
         assertThat(obrigacao.getDescricao()).isNull();
@@ -170,7 +172,7 @@ class ObrigacaoTest {
         Usuario outro = new Usuario("João Lima", "joao@escritorio.com");
         ReflectionTestUtils.setField(outro, "id", 2L);
 
-        obrigacao.atualizar("Entregar DCTF", null, VENCIMENTO, empresa, outro);
+        obrigacao.atualizar("Entregar DCTF", null, VENCIMENTO, empresa, outro, HOJE);
 
         assertThat(obrigacao.getResponsavel()).isSameAs(outro);
     }
@@ -182,7 +184,7 @@ class ObrigacaoTest {
         ReflectionTestUtils.setField(inativo, "id", 2L);
         inativo.inativar();
 
-        assertThatThrownBy(() -> obrigacao.atualizar("Entregar DCTF", null, VENCIMENTO, empresa, inativo))
+        assertThatThrownBy(() -> obrigacao.atualizar("Entregar DCTF", null, VENCIMENTO, empresa, inativo, HOJE))
                 .isInstanceOf(RegraNegocioException.class)
                 .hasMessageContaining("Usuário inativo");
         assertThat(obrigacao.getResponsavel()).isSameAs(responsavel);
@@ -195,7 +197,7 @@ class ObrigacaoTest {
         ReflectionTestUtils.setField(inativa, "id", 2L);
         inativa.inativar();
 
-        assertThatThrownBy(() -> obrigacao.atualizar("Entregar DCTF", null, VENCIMENTO, inativa, responsavel))
+        assertThatThrownBy(() -> obrigacao.atualizar("Entregar DCTF", null, VENCIMENTO, inativa, responsavel, HOJE))
                 .isInstanceOf(RegraNegocioException.class)
                 .hasMessageContaining("Empresa inativa");
         assertThat(obrigacao.getEmpresa()).isSameAs(empresa);
@@ -207,16 +209,76 @@ class ObrigacaoTest {
         responsavel.inativar();
         empresa.inativar();
 
-        assertThatCode(() -> obrigacao.atualizar("Título corrigido", null, VENCIMENTO, empresa, responsavel))
+        assertThatCode(() -> obrigacao.atualizar("Título corrigido", null, VENCIMENTO, empresa, responsavel, HOJE))
                 .doesNotThrowAnyException();
         assertThat(obrigacao.getTitulo()).isEqualTo("Título corrigido");
+    }
+
+    @Test
+    void naoPermiteCriarComVencimentoAnteriorAHoje() {
+        assertThatThrownBy(() -> new Obrigacao("Entregar DCTF", null, HOJE.minusDays(1), empresa, responsavel, HOJE))
+                .isInstanceOfSatisfying(CampoInvalidoException.class,
+                        ex -> assertThat(ex.getCampo()).isEqualTo("dataVencimento"))
+                .hasMessage("A data de vencimento não pode ser anterior a hoje");
+    }
+
+    @Test
+    void permiteCriarComVencimentoHoje() {
+        assertThatCode(() -> new Obrigacao("Entregar DCTF", null, HOJE, empresa, responsavel, HOJE))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void atualizarNaoPermiteVencimentoAnteriorAHoje() {
+        Obrigacao obrigacao = novaObrigacao();
+
+        assertThatThrownBy(() -> obrigacao.atualizar("Entregar DCTF", null, HOJE.minusDays(1), empresa, responsavel,
+                HOJE))
+                .isInstanceOfSatisfying(CampoInvalidoException.class,
+                        ex -> assertThat(ex.getCampo()).isEqualTo("dataVencimento"));
+        assertThat(obrigacao.getDataVencimento()).isEqualTo(VENCIMENTO);
+    }
+
+    @Test
+    void atualizarObrigacaoVencidaMantendoOVencimentoEditaOsOutrosDados() {
+        Obrigacao obrigacao = novaObrigacao();
+        LocalDate depoisDoVencimento = VENCIMENTO.plusDays(1);
+
+        obrigacao.atualizar("Título corrigido", "Nova descrição", VENCIMENTO, empresa, responsavel,
+                depoisDoVencimento);
+
+        assertThat(obrigacao.getTitulo()).isEqualTo("Título corrigido");
+        assertThat(obrigacao.getDescricao()).isEqualTo("Nova descrição");
+        assertThat(obrigacao.getDataVencimento()).isEqualTo(VENCIMENTO);
+    }
+
+    @Test
+    void atualizarObrigacaoVencidaParaOutraDataPassadaLancaErroNoCampo() {
+        Obrigacao obrigacao = novaObrigacao();
+        LocalDate depoisDoVencimento = VENCIMENTO.plusDays(10);
+
+        assertThatThrownBy(() -> obrigacao.atualizar("Título corrigido", null, VENCIMENTO.plusDays(1), empresa,
+                responsavel, depoisDoVencimento))
+                .isInstanceOfSatisfying(CampoInvalidoException.class,
+                        ex -> assertThat(ex.getCampo()).isEqualTo("dataVencimento"));
+        assertThat(obrigacao.getTitulo()).isEqualTo("Entregar DCTF");
+        assertThat(obrigacao.getDataVencimento()).isEqualTo(VENCIMENTO);
+    }
+
+    @Test
+    void atualizarPermiteVencimentoHoje() {
+        Obrigacao obrigacao = novaObrigacao();
+
+        obrigacao.atualizar("Entregar DCTF", null, HOJE, empresa, responsavel, HOJE);
+
+        assertThat(obrigacao.getDataVencimento()).isEqualTo(HOJE);
     }
 
     @Test
     void naoPermiteEditarObrigacaoConcluida() {
         Obrigacao obrigacao = obrigacaoConcluida();
 
-        assertThatThrownBy(() -> obrigacao.atualizar("Outro", null, VENCIMENTO, empresa, responsavel))
+        assertThatThrownBy(() -> obrigacao.atualizar("Outro", null, VENCIMENTO, empresa, responsavel, HOJE))
                 .isInstanceOf(RegraNegocioException.class)
                 .hasMessageContaining("concluída não pode ser editada");
         assertThat(obrigacao.getTitulo()).isEqualTo("Entregar DCTF");

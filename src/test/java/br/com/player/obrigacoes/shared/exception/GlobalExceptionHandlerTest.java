@@ -141,6 +141,13 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void campoInvalidoRetorna400ComOCampoNoMapaDeErros() throws Exception {
+        padrao(mockMvc.perform(get("/teste-erros/campo")),
+                400, "Requisição inválida", "/teste-erros/campo")
+                .andExpect(jsonPath("$.erros.dataVencimento").value("Campo inválido"));
+    }
+
+    @Test
     void regraDeNegocioRetorna422() throws Exception {
         padrao(mockMvc.perform(get("/teste-erros/regra")),
                 422, "Regra de negócio violada", "/teste-erros/regra")

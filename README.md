@@ -116,7 +116,7 @@ erDiagram
         bigint id PK
         varchar razao_social
         varchar cnpj UK "14 digitos, sem mascara"
-        varchar email
+        varchar email UK "opcional"
         varchar situacao "ATIVO ou INATIVO"
     }
     USUARIO {
@@ -152,8 +152,8 @@ erDiagram
 ```
 
 Empresa, usuário e obrigação têm `criado_em` e `atualizado_em`. O anexo tem `criado_em`, e o histórico tem
-`alterado_em`. As migrations são `V1__criar_tabelas_iniciais.sql`, `V2__criar_historico_status.sql` e
-`V3__indices_ordenacao_criado_em.sql` (índices da ordenação das listagens). Os valores válidos de situação e de
+`alterado_em`. As migrations são `V1__criar_tabelas_iniciais.sql`, `V2__criar_historico_status.sql`,
+`V3__indices_ordenacao_criado_em.sql` (índices da ordenação das listagens) e `V4__email_empresa_unico.sql`. Os valores válidos de situação e de
 status também são garantidos no banco, por `CHECK`.
 
 ## Regras de negócio
@@ -173,12 +173,13 @@ stateDiagram-v2
 | Regra | Onde é garantida | Testes que cobrem |
 |---|---|---|
 | Toda obrigação nasce Pendente | Construtor de `Obrigacao` | `ObrigacaoTest.obrigacaoNasceComoPendente` |
+| O vencimento não pode ser anterior a hoje no cadastro, nem quando é trocado na edição (400, com o erro no campo `dataVencimento`). Uma obrigação vencida pode ser editada mantendo o vencimento dela | `Obrigacao.exigirVencimentoAPartirDe`, chamado pelo construtor e por `atualizar` quando o vencimento muda. "Hoje" vem de um `Clock` no fuso America/Sao_Paulo | `ObrigacaoTest`, `ObrigacaoServiceTest` e, na integração, `vencimentoAnteriorAHojeRetorna400NoCampoNoCadastroENaEdicao` e `obrigacaoVencidaPodeSerEditadaMantendoOVencimento` |
 | Só avança um passo por vez, sem pular nem voltar (422) | `StatusObrigacao.podeAvancarPara` e `Obrigacao.alterarStatus` | `ObrigacaoTest`, `StatusObrigacaoTest` e, na integração, `naoPermitePularEtapaDoFluxo` e `naoPermiteRetornarParaEstadoAnterior` |
 | Obrigação concluída não muda status, não é editada e não recebe nem perde anexos (422) | `Obrigacao.alterarStatus`, `Obrigacao.atualizar` e `Obrigacao.exigirAnexosEditaveis` | `obrigacaoConcluidaNaoPodeSerAlteradaNemEditada`, `anexoNaoPodeSerEnviadoParaObrigacaoConcluida` e `anexoDeObrigacaoConcluidaNaoPodeSerExcluido` |
 | Empresa ou usuário inativo não pode ser vinculado a uma nova obrigação (422) | Construtor de `Obrigacao` | `empresaInativaNaoPodeReceberNovasObrigacoesMasContinuaConsultavel` e `usuarioInativoNaoPodeReceberNovasObrigacoesMasContinuaConsultavel` |
 | Na edição, não dá para **trocar** para um inativo, mas um vínculo que ficou inativo depois pode ser mantido, para corrigir obrigações antigas | `Obrigacao.atualizar` (só valida quando o vínculo muda) | `edicaoNaoPodeTrocarParaEmpresaOuUsuarioInativo` e `edicaoMantendoVinculoQueFicouInativoEPermitida` |
 | Inativos continuam consultáveis e podem ser reativados | `ativar` e `inativar` em `Empresa` e `Usuario` (sem exclusão) | `reativarEmpresaEUsuarioLiberaNovasObrigacoes` |
-| CNPJ único (com ou sem máscara) e e-mail de usuário único (sem diferenciar maiúsculas), com 409 | Normalização nas entidades, verificação no service e `UNIQUE` no banco | `cnpjDuplicadoRetorna409MesmoComMascaraDiferente` e `emailDeUsuarioDuplicadoRetorna409IgnorandoMaiusculas` |
+| CNPJ único (com ou sem máscara), e-mail de usuário único e e-mail de empresa único quando informado (sem diferenciar maiúsculas), com 409 | Normalização nas entidades, verificação no service e `UNIQUE` no banco (o do e-mail da empresa vem na migration V4 e aceita várias empresas sem e-mail) | `cnpjDuplicadoRetorna409MesmoComMascaraDiferente`, `emailDeUsuarioDuplicadoRetorna409IgnorandoMaiusculas` e `emailDeEmpresaDuplicadoRetorna409NoCadastroENaEdicao` |
 | Cada mudança de status fica registrada com data e hora; transição inválida não deixa registro | `ObrigacaoService` grava `HistoricoStatus` na mesma transação | `historicoRegistraACriacaoEACadaAvancoEmOrdem` e `transicaoInvalidaNaoAcrescentaLinhaNoHistorico` |
 | Anexo só é acessado pela obrigação dona dele (404 se for de outra) | `AnexoRepository.findByIdAndObrigacaoId` | `anexoNaoPodeSerBaixadoPorOutraObrigacao` e `excluirAnexoInexistenteOuDeOutraObrigacaoRetorna404` |
 
@@ -282,16 +283,16 @@ Exemplo de erro de validação:
 
 ## Testes
 
-259 testes, todos passando, com cobertura de **95,9% das linhas** e **79,9% dos branches** (JaCoCo). A medição é de
-05/12/2026, com `./mvnw verify`.
+273 testes, todos passando, com cobertura de **96,0% das linhas** e **81,1% dos branches** (JaCoCo). A medição é de
+06/12/2026, com `./mvnw verify`.
 
 | Camada | O que garante | Classes | Testes |
 |---|---|---|---|
-| Domínio (unitário, sem Spring) | Regras das entidades e do fluxo de status | `EmpresaTest`, `UsuarioTest`, `ObrigacaoTest`, `StatusObrigacaoTest` | 39 |
-| Service (Mockito) | Casos de uso, orquestração e histórico | `*ServiceTest` | 68 |
+| Domínio (unitário, sem Spring) | Regras das entidades e do fluxo de status | `EmpresaTest`, `UsuarioTest`, `ObrigacaoTest`, `StatusObrigacaoTest` | 45 |
+| Service (Mockito) | Casos de uso, orquestração e histórico | `*ServiceTest` | 72 |
 | Controller (`@WebMvcTest`) | Contrato HTTP: rotas, validação, JSON e códigos de erro | `*ControllerTest` | 82 |
-| Infraestrutura compartilhada | Tratamento de erros e armazenamento em disco | `GlobalExceptionHandlerTest`, `ArmazenamentoLocalTest` | 31 |
-| Integração (Testcontainers + MySQL 8.4 real) | A API ponta a ponta, as migrations Flyway e o mapeamento JPA | `FluxoPrincipalIntegrationTest` e o teste de contexto | 39 |
+| Infraestrutura compartilhada | Tratamento de erros e armazenamento em disco | `GlobalExceptionHandlerTest`, `ArmazenamentoLocalTest` | 32 |
+| Integração (Testcontainers + MySQL 8.4 real) | A API ponta a ponta, as migrations Flyway e o mapeamento JPA | `FluxoPrincipalIntegrationTest` e o teste de contexto | 42 |
 
 ```bash
 ./mvnw verify   # Checkstyle, compilação, testes e relatório de cobertura (Docker precisa estar rodando)
@@ -429,6 +430,7 @@ acelera os builds.
 | Migration V2 preenche o histórico das obrigações existentes | A data de criação é exata. As dos avanços são aproximadas (`atualizado_em`), porque antes o momento de cada avanço não era guardado |
 | Anexos em disco, atrás da interface `ArmazenamentoArquivos` | É simples para rodar com Docker (volume `uploads`). Para trocar por S3 ou MinIO, basta uma nova implementação, sem mudar o service. No disco o nome é um UUID, o que evita colisão e caminhos maliciosos. O nome original fica no banco e volta no download |
 | Exclusão de anexo: registro na transação, arquivo depois do commit | Uma falha ao apagar o arquivo deixa no máximo um arquivo órfão (registrado em log), nunca um registro apontando para um arquivo inexistente |
+| Vencimento validado na entidade, com `Clock` injetável | A regra vale no cadastro e na troca de vencimento, mas não ao manter o vencimento na edição nem no avanço de status: uma obrigação atrasada ainda pode ser concluída. O relógio é um bean, então os testes fixam o dia e não quebram conforme o calendário avança. O erro vem como 400 no campo, e o front o mostra embaixo do próprio campo |
 | Concluída imutável também nos anexos | Envio e exclusão retornam 422 (`exigirAnexosEditaveis`), antes de qualquer gravação em disco. Consulta e download continuam liberados |
 | Na edição, inativo só é bloqueado quando o vínculo muda | Uma obrigação antiga cujo responsável foi inativado ainda pode ter título ou data corrigidos, mas não pode ser atribuída a um inativo |
 | Paginação com tamanho máximo de 100 e ordem por data de criação decrescente | O que acabou de ser cadastrado aparece no topo. O `id` desempata registros criados no mesmo instante, então a ordem é estável entre páginas. Os índices `(criado_em, id)` da V3 evitam ordenar a tabela inteira. Não há como pedir tudo de uma vez, e o front usa busca sob demanda nos campos de seleção |

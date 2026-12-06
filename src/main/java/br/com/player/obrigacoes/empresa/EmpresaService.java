@@ -24,7 +24,11 @@ public class EmpresaService {
         if (repository.existsByCnpj(cnpj)) {
             throw new ConflitoException("Já existe uma empresa cadastrada com o CNPJ " + cnpj);
         }
-        return repository.save(new Empresa(request.razaoSocial().trim(), cnpj, normalizarEmail(request.email())));
+        String email = normalizarEmail(request.email());
+        if (email != null && repository.existsByEmail(email)) {
+            throw new ConflitoException("Já existe uma empresa cadastrada com o e-mail " + email);
+        }
+        return repository.save(new Empresa(request.razaoSocial().trim(), cnpj, email));
     }
 
     @Transactional(readOnly = true)
@@ -44,7 +48,11 @@ public class EmpresaService {
         if (repository.existsByCnpjAndIdNot(cnpj, id)) {
             throw new ConflitoException("Já existe outra empresa cadastrada com o CNPJ " + cnpj);
         }
-        empresa.atualizar(request.razaoSocial().trim(), cnpj, normalizarEmail(request.email()));
+        String email = normalizarEmail(request.email());
+        if (email != null && repository.existsByEmailAndIdNot(email, id)) {
+            throw new ConflitoException("Já existe outra empresa cadastrada com o e-mail " + email);
+        }
+        empresa.atualizar(request.razaoSocial().trim(), cnpj, email);
         return empresa;
     }
 

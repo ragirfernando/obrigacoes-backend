@@ -13,19 +13,21 @@ import br.com.player.obrigacoes.empresa.Empresa;
 import br.com.player.obrigacoes.empresa.EmpresaService;
 import br.com.player.obrigacoes.obrigacao.dto.ObrigacaoFiltro;
 import br.com.player.obrigacoes.obrigacao.dto.ObrigacaoRequest;
+import br.com.player.obrigacoes.shared.exception.CampoInvalidoException;
 import br.com.player.obrigacoes.shared.exception.FiltroInvalidoException;
 import br.com.player.obrigacoes.shared.exception.RecursoNaoEncontradoException;
 import br.com.player.obrigacoes.shared.exception.RegraNegocioException;
 import br.com.player.obrigacoes.usuario.Usuario;
 import br.com.player.obrigacoes.usuario.UsuarioService;
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
@@ -38,6 +40,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 class ObrigacaoServiceTest {
 
     private static final LocalDate VENCIMENTO = LocalDate.of(2026, 12, 31);
+    private static final LocalDate HOJE = LocalDate.of(2026, 1, 1);
+    private static final Clock RELOGIO = Clock.fixed(
+            HOJE.atTime(12, 0).atZone(ZoneId.of("America/Sao_Paulo")).toInstant(), ZoneId.of("America/Sao_Paulo"));
 
     @Mock
     private ObrigacaoRepository repository;
@@ -51,7 +56,6 @@ class ObrigacaoServiceTest {
     @Mock
     private UsuarioService usuarioService;
 
-    @InjectMocks
     private ObrigacaoService service;
 
     private Empresa empresa;
@@ -59,6 +63,7 @@ class ObrigacaoServiceTest {
 
     @BeforeEach
     void preparar() {
+        service = new ObrigacaoService(repository, historicoRepository, empresaService, usuarioService, RELOGIO);
         empresa = new Empresa("Padaria Ltda", "11222333000181", null);
         ReflectionTestUtils.setField(empresa, "id", 1L);
         responsavel = new Usuario("Maria Souza", "maria@escritorio.com");
@@ -70,7 +75,7 @@ class ObrigacaoServiceTest {
     }
 
     private Obrigacao obrigacaoExistente() {
-        return new Obrigacao("Entregar DCTF", "Declaração mensal", VENCIMENTO, empresa, responsavel);
+        return new Obrigacao("Entregar DCTF", "Declaração mensal", VENCIMENTO, empresa, responsavel, HOJE);
     }
 
     @Test
@@ -210,6 +215,31 @@ class ObrigacaoServiceTest {
 
         assertThat(atualizada.getTitulo()).isEqualTo("Novo título");
         assertThat(atualizada.getDataVencimento()).isEqualTo(VENCIMENTO.plusDays(5));
+    }
+
+    @Test
+    void cadastrarComVencimentoAnteriorAoDiaDoRelogioLancaErroNoCampo() {
+        when(empresaService.buscarPorId(1L)).thenReturn(empresa);
+        when(usuarioService.buscarPorId(2L)).thenReturn(responsavel);
+
+        assertThatThrownBy(() -> service.cadastrar(
+                new ObrigacaoRequest("Entregar DCTF", null, HOJE.minusDays(1), 1L, 2L)))
+                .isInstanceOfSatisfying(CampoInvalidoException.class,
+                        ex -> assertThat(ex.getCampo()).isEqualTo("dataVencimento"));
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void atualizarComVencimentoAnteriorAoDiaDoRelogioLancaErroNoCampo() {
+        Obrigacao obrigacao = obrigacaoExistente();
+        when(repository.findById(5L)).thenReturn(Optional.of(obrigacao));
+        when(empresaService.buscarPorId(1L)).thenReturn(empresa);
+        when(usuarioService.buscarPorId(2L)).thenReturn(responsavel);
+
+        assertThatThrownBy(() -> service.atualizar(5L,
+                new ObrigacaoRequest("Entregar DCTF", null, HOJE.minusDays(1), 1L, 2L)))
+                .isInstanceOf(CampoInvalidoException.class);
+        assertThat(obrigacao.getDataVencimento()).isEqualTo(VENCIMENTO);
     }
 
     @Test

@@ -44,7 +44,7 @@ class AnexoControllerTest {
         Empresa empresa = new Empresa("Padaria Ltda", "11222333000181", null);
         Usuario responsavel = new Usuario("Maria Souza", "maria@escritorio.com");
         Obrigacao obrigacao = new Obrigacao("Entregar DCTF", null, LocalDate.of(2026, 12, 31),
-                empresa, responsavel);
+                empresa, responsavel, LocalDate.of(2026, 1, 1));
         Anexo anexo = new Anexo(obrigacao, "relatório.pdf", "uuid-1.pdf", "application/pdf", 8);
         ReflectionTestUtils.setField(anexo, "id", id);
         return anexo;

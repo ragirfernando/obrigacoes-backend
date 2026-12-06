@@ -55,7 +55,7 @@ class ObrigacaoControllerTest {
         Usuario responsavel = new Usuario("Maria Souza", "maria@escritorio.com");
         ReflectionTestUtils.setField(responsavel, "id", 2L);
         Obrigacao obrigacao = new Obrigacao("Entregar DCTF", "Declaração mensal",
-                LocalDate.of(2026, 12, 31), empresa, responsavel);
+                LocalDate.of(2026, 12, 31), empresa, responsavel, LocalDate.of(2026, 1, 1));
         ReflectionTestUtils.setField(obrigacao, "id", id);
         return obrigacao;
     }

@@ -56,7 +56,8 @@ class AnexoServiceTest {
     void preparar() {
         Empresa empresa = new Empresa("Padaria Ltda", "11222333000181", null);
         Usuario responsavel = new Usuario("Maria Souza", "maria@escritorio.com");
-        obrigacao = new Obrigacao("Entregar DCTF", null, LocalDate.of(2026, 12, 31), empresa, responsavel);
+        obrigacao = new Obrigacao("Entregar DCTF", null, LocalDate.of(2026, 12, 31), empresa, responsavel,
+                LocalDate.of(2026, 1, 1));
     }
 
     private MockMultipartFile arquivo(String nome, String contentType, String conteudo) {

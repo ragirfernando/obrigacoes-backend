@@ -7,6 +7,8 @@ import br.com.player.obrigacoes.obrigacao.dto.ObrigacaoRequest;
 import br.com.player.obrigacoes.shared.exception.RecursoNaoEncontradoException;
 import br.com.player.obrigacoes.usuario.Usuario;
 import br.com.player.obrigacoes.usuario.UsuarioService;
+import java.time.Clock;
+import java.time.LocalDate;
 import java.util.List;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -21,13 +23,15 @@ public class ObrigacaoService {
     private final HistoricoStatusRepository historicoRepository;
     private final EmpresaService empresaService;
     private final UsuarioService usuarioService;
+    private final Clock relogio;
 
     public ObrigacaoService(ObrigacaoRepository repository, HistoricoStatusRepository historicoRepository,
-            EmpresaService empresaService, UsuarioService usuarioService) {
+            EmpresaService empresaService, UsuarioService usuarioService, Clock relogio) {
         this.repository = repository;
         this.historicoRepository = historicoRepository;
         this.empresaService = empresaService;
         this.usuarioService = usuarioService;
+        this.relogio = relogio;
     }
 
     @Transactional
@@ -35,7 +39,7 @@ public class ObrigacaoService {
         Empresa empresa = empresaService.buscarPorId(request.empresaId());
         Usuario responsavel = usuarioService.buscarPorId(request.responsavelId());
         Obrigacao obrigacao = repository.save(new Obrigacao(request.titulo().trim(), request.descricao(),
-                request.dataVencimento(), empresa, responsavel));
+                request.dataVencimento(), empresa, responsavel, LocalDate.now(relogio)));
         historicoRepository.save(HistoricoStatus.criacao(obrigacao));
         return obrigacao;
     }
@@ -56,7 +60,7 @@ public class ObrigacaoService {
         Empresa empresa = empresaService.buscarPorId(request.empresaId());
         Usuario responsavel = usuarioService.buscarPorId(request.responsavelId());
         obrigacao.atualizar(request.titulo().trim(), request.descricao(), request.dataVencimento(),
-                empresa, responsavel);
+                empresa, responsavel, LocalDate.now(relogio));
         return obrigacao;
     }
 

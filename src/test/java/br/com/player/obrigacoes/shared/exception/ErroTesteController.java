@@ -56,6 +56,11 @@ class ErroTesteController {
         throw new ConflitoException("CNPJ já cadastrado");
     }
 
+    @GetMapping("/campo")
+    String campo() {
+        throw new CampoInvalidoException("dataVencimento", "Campo inválido");
+    }
+
     @GetMapping("/regra")
     String regra() {
         throw new RegraNegocioException("Regra violada");
